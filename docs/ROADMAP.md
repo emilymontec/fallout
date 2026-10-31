@@ -89,11 +89,30 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
 - [x] Conteo de veredictos, línea de tiempo, razones más comunes y archivos reincidentes — mismos insights que `fallout history`, solo que renderizados
 - [x] `fallout dashboard` (`--window`, `--open`), con un estado vacío claro si todavía no hay historial
 
-## Fase 12 — Documentación completa `[ ]`
+## Fase 12 — Documentación completa `[x]`
 
-- [ ] `docs/architecture.md`, `docs/agents.md`, `docs/api.md`, ejemplos reales
+- [x] `docs/architecture.md`: diagrama de componentes (mermaid), flujo de un `analyze`, tabla de puntos de extensión
+- [x] `docs/api.md`: API programática real (`src/index.mjs`, 62 exports), cada snippet corrido de verdad contra un repo temporal — no inventado
+- [x] `docs/examples/`: API REST, librería, monorepo y full-stack, cada uno con la salida real de `fallout analyze` sobre un cambio concreto
+- [x] `CONTRIBUTING.md` mejorado: pasos explícitos para abrir un PR + checklist de testing (incluye el bug de `NODE_TEST_CONTEXT`/`npm_*` de la Fase 9)
 
----
+## Fase 13 (bonus) — Extensión de VS Code `[x]`
+
+- [x] `vscode-extension/`: status bar con el último veredicto, vista de árbol "Blast radius" (archivos tocados → consumidores directos → cascada), comandos (`fallout: Analyze changes`, `Show findings`, `Open dashboard`)
+- [x] Lógica pura separada de la API de `vscode` (`src/falloutRunner.js`, sin `require("vscode")`) — testeada con `node --test`, 10/10
+- ⚠️ `src/extension.js` (la integración real con la API de VS Code) no se pudo cargar ni probar en este entorno — no hay un host de VS Code disponible. Escrita contra la API documentada, pero sin verificar en vivo.
+
+## Fase 14 (bonus) — Integración con pre-commit.com `[x]`
+
+- [x] `.pre-commit-hooks.yaml`: registra `fallout` como hook `language: node`, `entry: fallout analyze --working --quiet --exit-code`
+- [x] Esquema validado (claves requeridas, `pass_filenames: false`) con el propio parser `yaml` del proyecto
+- ⚠️ No se pudo instalar el framework `pre-commit` en este entorno (requiere red) para un `pre-commit run` real de extremo a extremo
+
+## Fase 15 (bonus) — Publicación npm `[x]`
+
+- [x] `package.json`: `main`/`exports`/`files` listos — el paquete publicado baja de 71 a 32 archivos (`npm pack --dry-run`, sin red)
+- [x] `docs/publishing.md`: checklist completo de publicación, badges sugeridos
+- ⚠️ `"private": true` y `"license": "UNLICENSED"` quedan sin tocar a propósito: elegir licencia y decidir publicar de verdad es una decisión del dueño del proyecto, no algo para resolver en automático
 
 ## Decisiones de diseño tomadas en el camino
 

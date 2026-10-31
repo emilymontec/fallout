@@ -1,0 +1,56 @@
+{
+  "name": "fallout-vscode",
+  "displayName": "fallout — blast radius guardian",
+  "description": "Run fallout's blast-radius analysis from VS Code: status bar verdict, dependency tree view, quick findings.",
+  "version": "0.1.0",
+  "publisher": "emilymontec",
+  "private": true,
+  "license": "UNLICENSED",
+  "repository": { "type": "git", "url": "git+https://github.com/emilymontec/fallout.git", "directory": "vscode-extension" },
+  "engines": { "vscode": "^1.85.0", "node": ">=18" },
+  "categories": ["Linters", "Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./src/extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "fallout.analyze", "title": "fallout: Analyze changes", "icon": "$(shield)" },
+      { "command": "fallout.showFindings", "title": "fallout: Show findings" },
+      { "command": "fallout.openDashboard", "title": "fallout: Open dashboard" },
+      { "command": "fallout.refreshTree", "title": "fallout: Refresh blast radius view", "icon": "$(refresh)" }
+    ],
+    "viewsContainers": {
+      "activitybar": [{ "id": "fallout", "title": "fallout", "icon": "media/icon.svg" }]
+    },
+    "views": {
+      "fallout": [{ "id": "fallout.blastRadius", "name": "Blast radius" }]
+    },
+    "menus": {
+      "view/title": [
+        { "command": "fallout.refreshTree", "when": "view == fallout.blastRadius", "group": "navigation" }
+      ]
+    },
+    "configuration": {
+      "title": "fallout",
+      "properties": {
+        "fallout.cliPath": {
+          "type": "string",
+          "default": "",
+          "description": "Absolute path to fallout's CLI entry point (bin/guardian.mjs) or a fallout binary. Leave empty to use a globally installed `fallout`, falling back to `npx fallout`."
+        },
+        "fallout.compare": {
+          "type": "string",
+          "default": "",
+          "description": "Branch/ref to compare against (same as --compare). Leave empty to let fallout decide automatically."
+        },
+        "fallout.analyzeOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Re-run fallout analyze every time a file is saved. Off by default — fallout's own git diff already limits the work, but this still spawns a process per save."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

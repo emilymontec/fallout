@@ -1,0 +1,21 @@
+# Lets other repos use fallout as a hook via https://pre-commit.com, independent of language:
+#
+#   # .pre-commit-config.yaml
+#   repos:
+#     - repo: https://github.com/emilymontec/fallout
+#       rev: v0.10.0          # pin a tag; never track a moving branch here
+#       hooks:
+#         - id: fallout
+#
+# This is an alternative to `fallout install-hook` (docs/ci.md) for teams that already standardize
+# on the pre-commit framework (common in Python projects) and want every language-specific hook
+# managed the same way. `language: node` tells pre-commit to provision Node itself and run `entry`
+# from this repo's root — nothing extra to install by hand.
+- id: fallout
+  name: fallout (blast-radius guardian)
+  description: Blocks the commit if fallout's verdict on the staged changes is BLOCK.
+  entry: fallout analyze --working --quiet --exit-code
+  language: node
+  pass_filenames: false  # fallout reads the staged diff itself; it does not take a file list
+  always_run: true       # the "nothing changed" case is "nothing to analyze", not an error
+  stages: [pre-commit]

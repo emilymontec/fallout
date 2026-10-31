@@ -87,6 +87,14 @@ muestra razones y archivos que se repiten; `fallout dashboard` genera `.guardian
 archivo navegable, sin red ni scripts, con la tendencia de veredictos a lo largo del tiempo. Detalles:
 [`docs/history-and-dashboard.md`](docs/history-and-dashboard.md).
 
+## Documentación completa
+[`docs/architecture.md`](docs/architecture.md) (componentes y flujo), [`docs/api.md`](docs/api.md) (usar
+fallout como librería), [`docs/examples/`](docs/examples/) (API REST, librería, monorepo, full-stack con
+salida real). Extras: [`vscode-extension/`](vscode-extension/) (status bar + vista de árbol para VS Code,
+sin probar en vivo en este entorno), [`.pre-commit-hooks.yaml`](docs/pre-commit-framework.md)
+(integración con el framework pre-commit), [`docs/publishing.md`](docs/publishing.md) (checklist para
+publicar en npm).
+
 ## Automatización
 ```bash
 fallout install-hook                       # bloquea el commit si el veredicto es BLOCK (FALLOUT_SKIP=1 para saltarlo)
