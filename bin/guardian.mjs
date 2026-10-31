@@ -4,9 +4,11 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { Command } from "commander";
+import { Command, Option, InvalidArgumentError } from "commander";
 import { analyze } from "../src/core/analyze.mjs";
 import { renderMarkdown, summaryLine, writeReports } from "../src/core/report.mjs";
+import { resolveConfig, ConfigError } from "../src/core/config.mjs";
+import { OutputFactory } from "../src/output/index.mjs";
 import { installModes, buildPrompt } from "../src/core/modes.mjs";
 import { isGitRepo, repoRoot } from "../src/core/git.mjs";
 import { stamp } from "../src/utils/util.mjs";
@@ -41,24 +43,45 @@ function runOne(repoArg, opts, outDir) {
   if (!isGitRepo(repo)) throw new Error(`${repo} is not inside a git repository (run 'git init' and make a commit first)`);
   const root = repoRoot(repo);
   const toOpts = { base: opts.base, working: opts.working, last: opts.last ? parseInt(opts.last, 10) : undefined, runTests: opts.runTests, depth: opts.depth ? parseInt(opts.depth, 10) : 2 };
-  const r = analyze(root, { ...toOpts, writeExclude: !outDir });
+  // precedence: CLI flags > fallout.config.json > defaults (undefined = flag not given)
+  const resolvedConfig = resolveConfig({ root, cli: { config: opts.config, ignorePatterns: opts.ignorePatterns, languages: opts.languages?.map((l) => l.toLowerCase()), blockingRisk: opts.blockingRisk } });
+  const formatter = OutputFactory.create(opts.output ?? (opts.json ? "json" : "text"));
+  const r = analyze(root, { ...toOpts, resolvedConfig, writeExclude: !outDir });
   const md = renderMarkdown(r);
-  const files = writeReports(r, outDir ?? path.join(root, ".guardian"), md);
-  return { r, md, files, root };
+  const dir = outDir ?? path.join(root, ".guardian");
+  const files = writeReports(r, dir, md);
+  const body = formatter.format(r);
+  if (!["md", "json"].includes(formatter.ext)) { files.extra = path.join(dir, `report.${formatter.ext}`); writeFileSync(files.extra, body); }
+  return { r, md, body, files, root };
 }
 
 function fail(e) {
-  console.error(`[guardian] ${e.message}`);
+  console.error(`[fallout] ${e instanceof ConfigError ? "configuration error: " : ""}${e.message}`);
   process.exitCode = 1;
+}
+
+const parseList = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
+
+// Flags shared by every analysis command. They override fallout.config.json.
+function withConfigOptions(cmd) {
+  return cmd
+    .option("--config <file>", "use this config file instead of <repo>/fallout.config.json")
+    .option("--no-config", "ignore fallout.config.json")
+    .option("--ignore-patterns <list>", "comma-separated globs to skip (replaces the config value)", parseList)
+    .option("--languages <list>", "comma-separated: javascript,typescript,python (replaces the config value)", parseList)
+    .addOption(new Option("--blocking-risk <level>", "risk level that turns the verdict into BLOCK: medium | high | none").argParser((v) => {
+      if (!["MEDIUM", "HIGH", "NONE"].includes(v.toUpperCase())) throw new InvalidArgumentError("use medium, high or none");
+      return v.toUpperCase();
+    }));
 }
 
 const program = new Command();
 program
-  .name("guardian")
+  .name("fallout")
   .description("blast-radius & architecture guardian for pull requests (built for IBM Bob)")
   .version(version, "-v, --version");
 
-program
+withConfigOptions(program
   .command("analyze")
   .description("Analyze one project. With no flags it decides by itself what to compare.")
   .option("--repo <dir>", "path to the project", ".")
@@ -66,21 +89,23 @@ program
   .option("--working", "analyze uncommitted changes only")
   .option("--last <n>", "compare against HEAD~N")
   .option("--run-tests", "also run the project's own test suite")
-  .option("--json", "print the full result as JSON instead of Markdown")
+  .addOption(new Option("--output <format>", "output format on stdout (text = markdown)").choices(OutputFactory.formats))
+  .option("--json", "shortcut for --output json")
+  .option("--quiet", "print only the report (no status lines on stderr)"))
   .action((opts) => {
     try {
-      const { r, md, files } = runOne(opts.repo, opts);
-      console.log(opts.json ? JSON.stringify(r, (k, v) => (v instanceof Set ? [...v] : v), 2) : md);
-      console.error(`\n[guardian] wrote ${files.md} and ${files.js}`);
+      const { body, files } = runOne(opts.repo, opts);
+      console.log(body);
+      if (!opts.quiet) console.error(`\n[fallout] wrote ${files.md} and ${files.js}${files.extra ? ` and ${files.extra}` : ""}`);
     } catch (e) { fail(e); }
   });
 
-program
+withConfigOptions(program
   .command("scan")
   .description("Analyze every git project inside DIR and write one summary table.")
   .argument("<dir>", "folder that contains your projects")
   .option("--depth <n>", "how many levels deep to look for .git folders", "2")
-  .option("--run-tests", "also run each project's own test suite")
+  .option("--run-tests", "also run each project's own test suite"))
   .action((dir, opts) => {
     try {
       const depth = parseInt(opts.depth, 10);
@@ -92,9 +117,9 @@ program
       for (const repo of repos) {
         try {
           const name = path.basename(repo);
-          const { r, files } = runOne(repo, opts, path.join(out, name));
+          const { r, files } = runOne(repo, { ...opts, depth: undefined }, path.join(out, name));
           rows.push({ r, files });
-          console.error(`[guardian] ${name}: ${r.risk}`);
+          console.error(`[fallout] ${name}: ${r.risk}`);
         } catch (e) { failed.push(`${path.basename(repo)}: ${e.message}`); }
       }
       const order = { HIGH: 0, MEDIUM: 1, LOW: 2, NONE: 3 };
@@ -104,11 +129,11 @@ program
       md.push("Detailed report per project: `<project>/report.md` in this folder.");
       writeFileSync(path.join(out, "summary.md"), md.join("\n"));
       console.log(md.join("\n"));
-      console.error(`\n[guardian] summary: ${path.join(out, "summary.md")}`);
+      console.error(`\n[fallout] summary: ${path.join(out, "summary.md")}`);
     } catch (e) { fail(e); }
   });
 
-program
+withConfigOptions(program
   .command("prompt")
   .description("Analyze + generate the ready-to-paste prompt for IBM Bob.")
   .option("--repo <dir>", "path to the project", ".")
@@ -116,7 +141,7 @@ program
   .option("--working", "analyze uncommitted changes only")
   .option("--last <n>", "compare against HEAD~N")
   .option("--run-tests", "also run the project's own test suite")
-  .option("--copy", "copy the prompt to the clipboard")
+  .option("--copy", "copy the prompt to the clipboard"))
   .action((opts) => {
     try {
       const { r, root } = runOne(opts.repo, opts);
@@ -124,8 +149,8 @@ program
       const prompt = buildPrompt(r, CLI);
       writeFileSync(path.join(root, ".guardian", "bob-prompt.md"), prompt);
       console.log(prompt);
-      console.error(`\n[guardian] saved ${path.join(root, ".guardian", "bob-prompt.md")}${opts.copy ? (copyToClipboard(prompt) ? " · copied to clipboard" : " · could not copy automatically") : ""}`);
-      console.error(`[guardian] now open ${root} in IBM Bob, choose mode "PR Guardian" and paste the prompt.`);
+      console.error(`\n[fallout] saved ${path.join(root, ".guardian", "bob-prompt.md")}${opts.copy ? (copyToClipboard(prompt) ? " · copied to clipboard" : " · could not copy automatically") : ""}`);
+      console.error(`[fallout] now open ${root} in IBM Bob, choose mode "PR Guardian" and paste the prompt.`);
     } catch (e) { fail(e); }
   });
 

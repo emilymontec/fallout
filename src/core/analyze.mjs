@@ -6,6 +6,7 @@ import { parse as parseYaml } from "yaml";
 import { repoRoot, resolveTarget, collectChanges, listFiles, ensureLocalExclude } from "./git.mjs";
 import * as L from "./lang.mjs";
 import { P, esc, uniq } from "../utils/util.mjs";
+import { resolveConfig, makeMatcher, blockThreshold } from "./config.mjs";
 
 const CODE = /\.(m|c)?[jt]sx?$|\.py$|\.vue$|\.svelte$|\.html?$/i;
 const DOC = /\.(md|mdx|rst|txt)$/i;
@@ -113,13 +114,27 @@ export function analyze(repoInput, opts = {}) {
   const depth = opts.depth ?? 2;
   const target = resolveTarget(repo, opts);
   if (opts.writeExclude !== false) ensureLocalExclude(repo);
-  const base = { project, repo, generatedAt: new Date().toISOString(), target };
+
+  // ---- project configuration (CLI > fallout.config.json > defaults) -------
+  const resolved = opts.resolvedConfig ?? resolveConfig({ root: repo });
+  const cfg = resolved.config;
+  const ignored = makeMatcher(cfg.ignorePatterns);
+  const isApiFile = makeMatcher(cfg.customRules.apiFiles);
+  const isCoreFile = makeMatcher(cfg.customRules.coreFiles);
+  const langs = new Set(cfg.languages);
+  const langOf = (f) => {
+    const l = L.langOf(f);
+    if (l === "py") return langs.has("python") ? l : null;
+    if (l === "js") return langs.has(/\.(m|c)?tsx?$/.test(f) ? "typescript" : "javascript") ? l : null;
+    return null;
+  };
+  const base = { project, repo, generatedAt: new Date().toISOString(), target, config: { file: resolved.file ? path.relative(repo, resolved.file) || path.basename(resolved.file) : null, ...cfg } };
   if (target.mode === "none") return { ...base, skipped: true, risk: "NONE", verdict: "NOTHING TO ANALYZE", reasons: [target.reason] };
 
-  const changes = collectChanges(repo, target);
+  const changes = collectChanges(repo, target).filter((c) => !ignored(c.file));
   if (!changes.length) return { ...base, skipped: true, risk: "NONE", verdict: "NOTHING TO ANALYZE", reasons: ["the diff has no analyzable files"] };
 
-  const files = listFiles(repo);
+  const files = listFiles(repo).filter((f) => !ignored(f));
   const read = makeReader(repo);
   const deleted = changes.filter((c) => c.status === "deleted").map((c) => c.file);
   const S = new Set([...files, ...deleted]);
@@ -136,7 +151,7 @@ export function analyze(repoInput, opts = {}) {
     importersOf.get(to).push({ from, names, reexport });
   };
   for (const f of files) {
-    const lang = L.langOf(f);
+    const lang = langOf(f);
     if (!lang) continue;
     const src = read(f);
     if (!src) continue;
@@ -152,7 +167,7 @@ export function analyze(repoInput, opts = {}) {
   const codeFiles = files.filter((f) => CODE.test(f));
 
   for (const c of changes) {
-    if (!L.langOf(c.file) || L.isTestFile(c.file)) continue;
+    if (!langOf(c.file) || L.isTestFile(c.file)) continue;
     const bx = c.baseSrc ? L.exportsOf(c.file, c.baseSrc) : { names: new Set(), sigs: new Map() };
     const hx = c.headSrc ? L.exportsOf(c.file, c.headSrc) : { names: new Set(), sigs: new Map() };
     const removed = [...bx.names].filter((n) => !hx.names.has(n) && n !== "default");
@@ -166,12 +181,12 @@ export function analyze(repoInput, opts = {}) {
     cons.forEach((x) => consumerFiles.add(x.file));
     const comp = componentOf(c.file);
     touched.push({
-      file: c.file, component: comp, status: c.status, symbols: [...symbols],
+      file: c.file, component: comp, status: c.status, core: isCoreFile(c.file), symbols: [...symbols],
       consumers: cons.map((x) => ({ ...x, component: componentOf(x.file), external: componentOf(x.file) !== comp, isTest: L.isTestFile(x.file) })),
       indirect: indirectOf(cons.map((x) => x.file), importersOf, depth, [c.file]).map((x) => ({ ...x, component: componentOf(x.file) })),
     });
-    for (const sym of removed) breaking.removedExports.push({ file: c.file, symbol: sym, deletedFile: c.status === "deleted" });
-    for (const s of sigChanged) breaking.signatureChanges.push({ file: c.file, ...s });
+    for (const sym of removed) breaking.removedExports.push({ file: c.file, symbol: sym, deletedFile: c.status === "deleted", publicApi: isApiFile(c.file) });
+    for (const s of sigChanged) breaking.signatureChanges.push({ file: c.file, ...s, publicApi: isApiFile(c.file) });
   }
   const closureFiles = new Set(consumerFiles);
   for (const t of touched) t.indirect.forEach((i) => closureFiles.add(i.file));
@@ -236,8 +251,8 @@ export function analyze(repoInput, opts = {}) {
 
   // ---- API spec drift (routes vs OpenAPI) --------------------------------
   const routesOf = (lines, file) => lines.flatMap((l) => L.extractRoutes(l).map((r) => ({ ...r, file })));
-  const addedRoutes = changes.filter((c) => L.langOf(c.file)).flatMap((c) => routesOf(c.added, c.file));
-  const removedRoutesRaw = changes.filter((c) => L.langOf(c.file)).flatMap((c) => routesOf(c.removed, c.file));
+  const addedRoutes = changes.filter((c) => langOf(c.file)).flatMap((c) => routesOf(c.added, c.file));
+  const removedRoutesRaw = changes.filter((c) => langOf(c.file)).flatMap((c) => routesOf(c.removed, c.file));
   const key = (r) => `${r.method} ${r.path}`;
   const addedKeys = new Set(addedRoutes.map(key));
   const removedRoutes = removedRoutesRaw.filter((r) => !addedKeys.has(key(r)) && !addedRoutes.some((a) => a.path === r.path));
@@ -254,7 +269,7 @@ export function analyze(repoInput, opts = {}) {
   const envFiles = files.filter((f) => /(^|\/)\.env\.(example|sample|template|dist)$/.test(f));
   const envText = [...envFiles, ...files.filter((f) => /(^|\/)README[^/]*$/i.test(f))].map(read).join("\n");
   const removedEnv = new Set(changes.flatMap((c) => c.removed.flatMap(L.extractEnv)));
-  const newEnv = uniq(changes.filter((c) => L.langOf(c.file)).flatMap((c) => c.added.flatMap(L.extractEnv))).filter((v) => !removedEnv.has(v));
+  const newEnv = uniq(changes.filter((c) => langOf(c.file)).flatMap((c) => c.added.flatMap(L.extractEnv))).filter((v) => !removedEnv.has(v));
   const env = { checkedAgainst: envFiles, undocumented: envFiles.length ? newEnv.filter((v) => !envText.includes(v)) : [] };
 
   // ---- test coverage of the change ---------------------------------------
@@ -296,6 +311,10 @@ export function analyze(repoInput, opts = {}) {
   const staleInCode = stale.filter((s) => s.hits.some((h) => h.kind === "code" && h.inConsumer));
   if (staleInCode.length) bump(2, `values removed by this change (${staleInCode.slice(0, 3).map((s) => `"${s.literal}"`).join(", ")}) are still relied on by consumer code`);
   if (tests.ran && !tests.passed) bump(2, `the project's own test suite fails (${tests.command})`);
+  const apiBreaks = [...breaking.removedExports, ...breaking.signatureChanges].filter((x) => x.publicApi && !x.confirmedUsages?.length);
+  if (apiBreaks.length) bump(2, `${apiBreaks.length} breaking change(s) in files declared as public API (customRules.apiFiles): ${uniq(apiBreaks.map((x) => x.symbol)).slice(0, 4).map((x) => `\`${x}\``).join(", ")}`);
+  const coreHits = touched.filter((t) => t.core && t.status !== "deleted" && t.consumers.some((c) => !c.isTest));
+  if (coreHits.length) bump(1, `${coreHits.length} changed file(s) are declared as core (customRules.coreFiles) and other modules depend on them`);
   if (ext.length) bump(1, `${uniq(ext.map((c) => c.component)).length} other component(s) depend on what changed`);
   if (stale.some((s) => s.hits.some((h) => ["doc", "spec", "config"].includes(h.kind)))) bump(1, "docs / specs / config still describe values this change removed");
   if (spec.undocumentedRoutes.length) bump(1, `${spec.undocumentedRoutes.length} new API route(s) missing from the OpenAPI spec`);
@@ -308,9 +327,9 @@ export function analyze(repoInput, opts = {}) {
 
   return {
     ...base, skipped: false, risk,
-    verdict: risk === "HIGH" ? "BLOCK" : risk === "MEDIUM" ? "REVIEW" : "OK",
+    verdict: level >= blockThreshold(cfg.blockingRisk) ? "BLOCK" : level >= 1 ? "REVIEW" : "OK",
     reasons,
-    counts: { changedFiles: changes.length, code: changes.filter((c) => L.langOf(c.file) && !isTestPath(c.file)).length, tests: testsChanged.length, docs: changes.filter((c) => DOC.test(c.file)).length },
+    counts: { changedFiles: changes.length, code: changes.filter((c) => langOf(c.file) && !isTestPath(c.file)).length, tests: testsChanged.length, docs: changes.filter((c) => DOC.test(c.file)).length },
     changed: changes.map((c) => ({ file: c.file, status: c.status, component: componentOf(c.file) })),
     touched, breaking, stale, spec, env, coverage, tests, docsToRead,
   };

@@ -45,18 +45,56 @@ Guía completa, paso a paso: [`docs/GUIA_DE_USO.md`](docs/GUIA_DE_USO.md). Roadm
 
 ## Comandos
 ```
-fallout analyze [--repo DIR] [--base RAMA | --working | --last N] [--run-tests] [--json]
+fallout analyze [--repo DIR] [--base RAMA | --working | --last N] [--run-tests]
+                [--output text|markdown|json|html|github] [--quiet]
 fallout scan DIR [--depth 2] [--run-tests]
 fallout prompt [--repo DIR] [--copy]
 fallout install-modes [--project DIR]
 ```
-Ayuda de cualquier comando: `fallout <comando> --help`.
+`analyze`, `scan` y `prompt` aceptan además los flags de configuración (`--config`, `--no-config`,
+`--ignore-patterns`, `--languages`, `--blocking-risk`). Ayuda de cualquier comando: `fallout <comando> --help`.
+
+## Formatos de salida
+`--output` elige lo que se imprime; `--json` sigue funcionando como atajo de `--output json`. Además del
+formato pedido, siempre quedan `report.md` y `report.json` en `.guardian/` (y `report.html` / `report.github.md`
+si ese fue el formato).
+
+| `--output` | Qué es |
+| --- | --- |
+| `text` (defecto) / `markdown` | informe en Markdown para leer en la terminal |
+| `json` | resultado completo + `schemaVersion`, `summary` y una lista plana `findings` con evidencia `archivo:línea` (contrato: `src/output/schema.mjs`) |
+| `html` | un solo archivo navegable (veredicto, hallazgos, blast radius, tests). Sin scripts ni recursos externos |
+| `github` | comentario listo para un Pull Request, con un marcador oculto para actualizar el mismo comentario |
+
+```bash
+fallout analyze --output json --quiet > resultado.json     # --quiet: solo el resultado, sin líneas de estado
+fallout analyze --output html --quiet > informe.html
+fallout analyze --base main --output github --quiet | gh pr comment 42 --body-file -
+```
+
+Ejemplo (`--output github`):
+```
+**Verdict:** 🔴 **BLOCK** · **Risk:** HIGH
+| | Finding | Where |
+| 🔴 | Signature of `calculateTotal` changed: (items) → (items, currency) | `src/checkout.js:1`<br>`src/checkout.js:3` |
+| 🟠 | No test reaches `src/pricing.js` (`calculateTotal`) | `src/pricing.js` |
+```
+
+## Configuración (opcional)
+Sin configuración funciona igual. Para ajustar un proyecto, crea `fallout.config.json` en su raíz:
+```json
+{ "ignorePatterns": ["dist", "*.snap"], "languages": ["javascript", "python"], "blockingRisk": "HIGH",
+  "customRules": { "apiFiles": ["src/api/*"], "coreFiles": ["src/core/*"] } }
+```
+Prioridad: **flags de la CLI > archivo > valores por defecto**. Un archivo inválido detiene la ejecución con un
+mensaje claro. Todas las claves, la sintaxis de patrones y ejemplos por tipo de proyecto: [`docs/configuration.md`](docs/configuration.md).
 
 ## Desarrollo
 ```bash
 npm test          # corre la suite de tests (node --test, sin dependencias extra)
 npm run test:watch
 ```
+Guía para contribuir: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Cómo está pensado
 El programa nunca escribe dentro de los proyectos que analiza salvo por una carpeta oculta, `.guardian/`, que se ignora automáticamente para git; `scan` ni siquiera toca eso, guarda todo en la carpeta `reports/` de este mismo repositorio. Los modos de Bob siguen el mismo principio de mínimo privilegio que el resto del diseño: el analista solo lee y ejecuta comandos, el guardián de documentación edita únicamente docs y especificaciones, el sintetizador de pruebas edita únicamente archivos de test, y el código de producción nunca se modifica directamente — solo se propone como un parche que una persona decide aplicar o no. Las correcciones tampoco tocan la rama original: siempre quedan en una rama nueva, `bob/guardian-fix/<rama>`.
@@ -64,10 +102,10 @@ El programa nunca escribe dentro de los proyectos que analiza salvo por una carp
 ## Estructura
 ```
 bin/            el comando de línea de comandos (fallout / guardian)
-src/core/       el motor de análisis (git, lenguajes, reporte, modos de Bob)
+src/core/       el motor de análisis (git, lenguajes, config, reporte, modos de Bob)
 src/utils/      utilidades compartidas
 src/agents/     agentes de IA (en construcción, ver docs/ROADMAP.md)
-src/output/     formatos de salida: JSON, HTML, GitHub Markdown (en construcción)
+src/output/     formatos de salida: text, JSON, HTML, GitHub Markdown (OutputFactory)
 tests/          suite de tests (node --test)
 examples/       proyectos de ejemplo para practicar o grabar demos
 docs/           guía de uso y roadmap

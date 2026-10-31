@@ -19,19 +19,20 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
 - [x] `package.json` con metadata completa (`bin` dual `fallout`/`guardian`, `repository`, `license`, `keywords`)
 - [x] CLI reescrito con `commander` (antes: parseo manual de argumentos) — mismos comandos, mismo comportamiento, `--help` autogenerado
 - [x] Verificado con `npm link`: `fallout --help` y `guardian --help` funcionan como comando global
-- [ ] README actualizado con instalación + quick start (ver sección siguiente)
+- [x] README actualizado con instalación + quick start
 
-## Fase 2 — Salida flexible `[ ]`
+## Fase 2 — Salida flexible `[x]`
 
-- [ ] `src/output/` : `JsonFormatter`, `HtmlFormatter`, `MarkdownFormatter`, `GitHubFormatter`
-- [ ] `fallout analyze --output json|html|github|text`
-- [ ] Tests de cada formato
+- [x] `src/output/`: `OutputFactory` + `MarkdownFormatter`, `JsonFormatter`, `HtmlFormatter`, `GitHubFormatter` (interfaz común `format(result)`)
+- [x] `fallout analyze --output text|markdown|json|html|github` (`--json` sigue como atajo) y `--quiet`
+- [x] JSON con `schemaVersion`, `summary` y `findings` con evidencia `archivo:línea`; contrato en `RESULT_SCHEMA` validado en los tests
+- [x] Tests de cada formato (incluye escapado de HTML y límite de 65 536 caracteres de un comentario de GitHub)
 
-## Fase 3 — Configuración de proyecto `[ ]`
+## Fase 3 — Configuración de proyecto `[x]`
 
-- [ ] `fallout.config.json` (ignorePatterns, languages, blockingRisk, customRules)
-- [ ] Jerarquía: flags de CLI > config file > defaults
-- [ ] `docs/configuration.md`
+- [x] `fallout.config.json` (`ignorePatterns`, `languages`, `blockingRisk`, `customRules.apiFiles` / `coreFiles`) con validación y errores claros
+- [x] Jerarquía: flags de CLI > config file > defaults (`--config`, `--no-config`, `--ignore-patterns`, `--languages`, `--blocking-risk`)
+- [x] `docs/configuration.md` con ejemplos por tipo de proyecto
 
 ## Fase 4 — Automatización local `[ ]`
 
@@ -87,6 +88,14 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
 - **`UNLICENSED` por ahora.** El README dice explícitamente que fallout es
   de uso privado; si más adelante se decide abrir el repo, cambiar a MIT es
   un cambio de una línea en `package.json`.
+- **HTML sin Chart.js ni Handlebars.** El informe HTML es un solo archivo con CSS incrustado, barras de
+  riesgo en CSS puro y una Content-Security-Policy que prohíbe scripts y red: se puede abrir o adjuntar a un
+  PR sin riesgo, y no suma dependencias. Cuando exista el dashboard (Fase 11) se decide si hace falta una
+  librería de gráficos.
+- **Validación de config y de schema a mano.** Un validador de ~40 líneas en vez de `ajv`: el proyecto sigue
+  con solo `commander` y `yaml` como dependencias.
+- **`blockingRisk` cambia el veredicto, no el riesgo.** El nivel (LOW/MEDIUM/HIGH) siempre se reporta con
+  honestidad; solo el umbral que lo convierte en BLOCK es configurable.
 - **Comando dual `fallout` / `guardian`.** El paquete se llama `fallout`
   pero el binario interno siempre se llamó `guardian`; en vez de romper lo
   que ya usabas, ambos nombres apuntan al mismo CLI.
