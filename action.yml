@@ -1,0 +1,101 @@
+name: Fallout blast radius
+description: Detects what a pull request can break beyond its diff, comments the result on the PR and optionally fails the check on a BLOCK verdict.
+author: emilymontec
+branding:
+  icon: shield
+  color: orange
+
+inputs:
+  compare:
+    description: Branch or ref to compare against. Default is origin/<the PR's base branch>.
+    required: false
+    default: ""
+  fail-on-block:
+    description: Fail the job when the verdict is BLOCK ("true" or "false").
+    required: false
+    default: "true"
+  comment:
+    description: Post (and keep updated) a single PR comment with the report ("true" or "false").
+    required: false
+    default: "true"
+  config:
+    description: Path to a fallout.config.json other than the one at the repository root.
+    required: false
+    default: ""
+  run-tests:
+    description: Also run the project's own test suite ("true" or "false").
+    required: false
+    default: "false"
+  github-token:
+    description: "Token used to post the comment. Needs the pull-requests: write permission."
+    required: false
+    default: ${{ github.token }}
+  node-version:
+    description: Node.js version used to run fallout (18 or newer).
+    required: false
+    default: "20"
+
+outputs:
+  verdict:
+    description: OK, REVIEW, BLOCK or NOTHING TO ANALYZE
+    value: ${{ steps.analyze.outputs.verdict }}
+  risk:
+    description: HIGH, MEDIUM, LOW or NONE
+    value: ${{ steps.analyze.outputs.risk }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Install fallout
+      shell: bash
+      run: npm ci --omit=dev --no-audit --no-fund --prefix "$GITHUB_ACTION_PATH"
+
+    - name: Analyze
+      id: analyze
+      shell: bash
+      env:
+        INPUT_COMPARE: ${{ inputs.compare }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_RUN_TESTS: ${{ inputs.run-tests }}
+        BASE_REF: ${{ github.base_ref }}
+      run: |
+        CLI="$GITHUB_ACTION_PATH/bin/guardian.mjs"
+        COMPARE="$INPUT_COMPARE"
+        if [ -z "$COMPARE" ] && [ -n "$BASE_REF" ]; then COMPARE="origin/$BASE_REF"; fi
+        args=(analyze --repo "$GITHUB_WORKSPACE" --quiet --exit-code --output github)
+        if [ -n "$COMPARE" ]; then args+=(--compare "$COMPARE"); fi
+        if [ -n "$INPUT_CONFIG" ]; then args+=(--config "$INPUT_CONFIG"); fi
+        if [ "$INPUT_RUN_TESTS" = "true" ]; then args+=(--run-tests); fi
+
+        REPORT="$RUNNER_TEMP/fallout-report.md"
+        set +e
+        node "$CLI" "${args[@]}" > "$REPORT"
+        status=$?
+        set -e
+        if [ "$status" -eq 1 ]; then
+          echo "::error::fallout could not analyze this repository (see the log above). Did you check out with fetch-depth: 0?"
+          exit 1
+        fi
+        cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+        echo "report=$REPORT" >> "$GITHUB_OUTPUT"
+        echo "status=$status" >> "$GITHUB_OUTPUT"
+        node -e 'const r=require(process.argv[1]); console.log("verdict="+r.verdict+"\nrisk="+r.risk)' "$GITHUB_WORKSPACE/.guardian/report.json" >> "$GITHUB_OUTPUT"
+
+    - name: Comment on the pull request
+      if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        REPORT: ${{ steps.analyze.outputs.report }}
+      run: node "$GITHUB_ACTION_PATH/bin/guardian.mjs" pr-comment --file "$REPORT"
+
+    - name: Fail on BLOCK
+      if: ${{ inputs.fail-on-block == 'true' && steps.analyze.outputs.status == '2' }}
+      shell: bash
+      run: |
+        echo "::error::fallout verdict is BLOCK. See the pull request comment or the job summary for the evidence."
+        exit 1

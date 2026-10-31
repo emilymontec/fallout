@@ -46,13 +46,24 @@ Guía completa, paso a paso: [`docs/GUIA_DE_USO.md`](docs/GUIA_DE_USO.md). Roadm
 ## Comandos
 ```
 fallout analyze [--repo DIR] [--base RAMA | --working | --last N] [--run-tests]
-                [--output text|markdown|json|html|github] [--quiet]
+                [--compare RAMA] [--output text|markdown|json|html|github] [--quiet] [--exit-code]
 fallout scan DIR [--depth 2] [--run-tests]
 fallout prompt [--repo DIR] [--copy]
 fallout install-modes [--project DIR]
+fallout install-hook [--repo DIR] [--force | --uninstall]
+fallout pr-comment [--file informe.md] [--pr N] [--repo dueño/repo]
 ```
 `analyze`, `scan` y `prompt` aceptan además los flags de configuración (`--config`, `--no-config`,
 `--ignore-patterns`, `--languages`, `--blocking-risk`). Ayuda de cualquier comando: `fallout <comando> --help`.
+
+## Automatización
+```bash
+fallout install-hook                       # bloquea el commit si el veredicto es BLOCK (FALLOUT_SKIP=1 para saltarlo)
+fallout analyze --compare main --exit-code # exit 2 si BLOCK: úsalo en cualquier pipeline
+```
+En GitHub, `uses: emilymontec/fallout@main` comenta el resultado en cada Pull Request (un solo comentario que se
+actualiza) y falla el check si hay BLOCK. Detalles, inputs y limitaciones: [`docs/ci.md`](docs/ci.md).
+Ejemplo listo para practicar: [`examples/ci-demo`](examples/ci-demo).
 
 ## Formatos de salida
 `--output` elige lo que se imprime; `--json` sigue funcionando como atajo de `--output json`. Además del
@@ -102,7 +113,9 @@ El programa nunca escribe dentro de los proyectos que analiza salvo por una carp
 ## Estructura
 ```
 bin/            el comando de línea de comandos (fallout / guardian)
-src/core/       el motor de análisis (git, lenguajes, config, reporte, modos de Bob)
+src/core/       el motor de análisis (git, lenguajes, config, reporte, hook, modos de Bob)
+src/ci/         cliente de la API de GitHub para el comentario del PR
+action.yml      GitHub Action reutilizable
 src/utils/      utilidades compartidas
 src/agents/     agentes de IA (en construcción, ver docs/ROADMAP.md)
 src/output/     formatos de salida: text, JSON, HTML, GitHub Markdown (OutputFactory)

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readdirSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -10,6 +11,8 @@ import { renderMarkdown, summaryLine, writeReports } from "../src/core/report.mj
 import { resolveConfig, ConfigError } from "../src/core/config.mjs";
 import { OutputFactory } from "../src/output/index.mjs";
 import { installModes, buildPrompt } from "../src/core/modes.mjs";
+import { installHook, uninstallHook } from "../src/core/hook.mjs";
+import { upsertComment, prNumberFromEvent, GitHubError } from "../src/ci/pr-comment.mjs";
 import { isGitRepo, repoRoot } from "../src/core/git.mjs";
 import { stamp } from "../src/utils/util.mjs";
 
@@ -42,7 +45,8 @@ function runOne(repoArg, opts, outDir) {
   const repo = path.resolve(repoArg || ".");
   if (!isGitRepo(repo)) throw new Error(`${repo} is not inside a git repository (run 'git init' and make a commit first)`);
   const root = repoRoot(repo);
-  const toOpts = { base: opts.base, working: opts.working, last: opts.last ? parseInt(opts.last, 10) : undefined, runTests: opts.runTests, depth: opts.depth ? parseInt(opts.depth, 10) : 2 };
+  if (opts.compare && opts.base) throw new Error("use either --compare or --base, not both (they mean the same)");
+  const toOpts = { base: opts.compare ?? opts.base, working: opts.working, last: opts.last ? parseInt(opts.last, 10) : undefined, runTests: opts.runTests, depth: opts.depth ? parseInt(opts.depth, 10) : 2 };
   // precedence: CLI flags > fallout.config.json > defaults (undefined = flag not given)
   const resolvedConfig = resolveConfig({ root, cli: { config: opts.config, ignorePatterns: opts.ignorePatterns, languages: opts.languages?.map((l) => l.toLowerCase()), blockingRisk: opts.blockingRisk } });
   const formatter = OutputFactory.create(opts.output ?? (opts.json ? "json" : "text"));
@@ -86,16 +90,19 @@ withConfigOptions(program
   .description("Analyze one project. With no flags it decides by itself what to compare.")
   .option("--repo <dir>", "path to the project", ".")
   .option("--base <branch>", "compare HEAD against this branch")
+  .option("--compare <branch>", "explicit branch comparison (same as --base); falls back to origin/<branch>; ideal for CI")
   .option("--working", "analyze uncommitted changes only")
   .option("--last <n>", "compare against HEAD~N")
   .option("--run-tests", "also run the project's own test suite")
+  .option("--exit-code", "exit with code 2 when the verdict is BLOCK (1 is reserved for errors)")
   .addOption(new Option("--output <format>", "output format on stdout (text = markdown)").choices(OutputFactory.formats))
   .option("--json", "shortcut for --output json")
   .option("--quiet", "print only the report (no status lines on stderr)"))
   .action((opts) => {
     try {
-      const { body, files } = runOne(opts.repo, opts);
+      const { r, body, files } = runOne(opts.repo, opts);
       console.log(body);
+      if (opts.exitCode && r.verdict === "BLOCK") process.exitCode = 2;
       if (!opts.quiet) console.error(`\n[fallout] wrote ${files.md} and ${files.js}${files.extra ? ` and ${files.extra}` : ""}`);
     } catch (e) { fail(e); }
   });
@@ -163,6 +170,47 @@ program
       const res = installModes({ cli: CLI, project: opts.project ? path.resolve(opts.project) : null });
       console.log(`Installed ${res.slugs.length} Bob modes in ${res.file}${res.replaced.length ? ` (updated: ${res.replaced.join(", ")})` : ""}${res.backup ? `\nBackup of your previous file: ${res.backup}` : ""}\nRestart the Bob window if the modes do not appear.`);
     } catch (e) { fail(e); }
+  });
+
+program
+  .command("install-hook")
+  .description("Install a git pre-commit hook that blocks the commit when the verdict is BLOCK.")
+  .option("--repo <dir>", "path to the project", ".")
+  .option("--force", "replace a pre-commit hook that fallout did not create (a backup is kept)")
+  .option("--uninstall", "remove the fallout hook (restores the backup if there is one)")
+  .action((opts) => {
+    try {
+      const repo = path.resolve(opts.repo);
+      if (!isGitRepo(repo)) throw new Error(`${repo} is not inside a git repository`);
+      const root = repoRoot(repo);
+      if (opts.uninstall) {
+        const r = uninstallHook(root);
+        console.log(r.removed ? `Removed ${r.file}${r.restored ? " and restored your previous hook" : ""}` : `Nothing removed: ${r.reason}`);
+        return;
+      }
+      const r = installHook(root, { cli: CLI, force: opts.force });
+      console.log(`Pre-commit hook ${r.action}: ${r.file}${r.backup ? `\nYour previous hook was kept as ${r.backup}` : ""}\nIt blocks commits whose verdict is BLOCK. Skip once with: FALLOUT_SKIP=1 git commit (or git commit --no-verify).`);
+    } catch (e) { fail(e); }
+  });
+
+program
+  .command("pr-comment")
+  .description("Post the report (from --file or stdin) as a Pull Request comment, updating the previous fallout comment.")
+  .option("--file <path>", "report to post (default: read stdin)")
+  .option("--pr <n>", "pull request number (default: from the GitHub Actions event)")
+  .option("--repo <owner/name>", "repository (default: $GITHUB_REPOSITORY)")
+  .option("--strict", "exit 1 when the comment cannot be posted (default: warn and exit 0, e.g. fork PRs have a read-only token)")
+  .action(async (opts) => {
+    try {
+      const body = opts.file ? readFileSync(opts.file, "utf8") : readFileSync(0, "utf8");
+      const pr = opts.pr ? parseInt(opts.pr, 10) : prNumberFromEvent(process.env.GITHUB_EVENT_PATH);
+      if (!pr) { console.error("[fallout] not a pull request event: nothing to comment on"); return; }
+      const res = await upsertComment({ apiUrl: process.env.GITHUB_API_URL, token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN, repo: opts.repo ?? process.env.GITHUB_REPOSITORY, pr, body });
+      console.error(`[fallout] comment ${res.action}${res.url ? `: ${res.url}` : ""}`);
+    } catch (e) {
+      if (e instanceof GitHubError && !opts.strict) console.error(`[fallout] warning: could not post the PR comment (${e.message}). The report is still in the job summary.`);
+      else fail(e);
+    }
   });
 
 program.parseAsync(process.argv);

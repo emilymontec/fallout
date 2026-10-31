@@ -61,7 +61,12 @@ export function resolveTarget(repo, o = {}) {
   };
   const working = () => ({ mode: "working", label: `uncommitted changes on ${current}`, current, defaultBranch: def });
 
-  if (o.base) return range(o.base, `${current} vs ${o.base}`);
+  if (o.base) {
+    // CI checkouts often have only origin/<branch>, so fall back to it before giving up.
+    const ref = [o.base, `origin/${o.base}`].find((r) => refExists(repo, r));
+    if (!ref) throw new Error(`branch or ref "${o.base}" was not found. In CI, check out with fetch-depth: 0 so the base branch is available.`);
+    return range(ref, `${current} vs ${ref}`);
+  }
   if (o.working) return dirty ? working() : { mode: "none", reason: "no uncommitted changes" };
   if (o.last) return range(`HEAD~${o.last}`, `last ${o.last} commit(s)`);
 

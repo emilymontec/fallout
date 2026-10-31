@@ -34,15 +34,19 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
 - [x] Jerarquía: flags de CLI > config file > defaults (`--config`, `--no-config`, `--ignore-patterns`, `--languages`, `--blocking-risk`)
 - [x] `docs/configuration.md` con ejemplos por tipo de proyecto
 
-## Fase 4 — Automatización local `[ ]`
+## Fase 4 — Automatización local `[x]`
 
-- [ ] `fallout install-hook` → pre-commit hook que bloquea si el veredicto es BLOCK
-- [ ] `fallout analyze --compare <branch>` (modo explícito de comparación)
+- [x] `fallout install-hook` → pre-commit hook que bloquea si el veredicto es BLOCK (`--force` reemplaza un hook ajeno con backup, `--uninstall`, respeta `core.hooksPath`)
+- [x] Saltarlo una vez con `FALLOUT_SKIP=1` o `--no-verify`; si fallout mismo falla, avisa y deja pasar
+- [x] `fallout analyze --compare <branch>` (con fallback a `origin/<branch>` y error claro si falta) y `--exit-code` (2 = BLOCK)
+- [x] Tests: instalación, idempotencia, backup, y un `git commit` real bloqueado / permitido
 
-## Fase 5 — CI/CD `[ ]`
+## Fase 5 — CI/CD `[x]`
 
-- [ ] GitHub Action reusable que comenta el resultado en el PR
-- [ ] Ejemplo de workflow listo para copiar a otros repos
+- [x] GitHub Action reusable (`action.yml`, composite): analiza el PR, escribe el resumen del job, comenta y falla el check en BLOCK
+- [x] Comentario único y actualizable vía API REST (`fallout pr-comment`, sin dependencias), con degradación limpia en PRs de forks
+- [x] Workflow propio (`.github/workflows/fallout.yml`), workflow para copiar (`examples/github-actions/`) y repo de práctica (`examples/ci-demo/`)
+- [ ] Verificación en GitHub real: la action solo se probó simulando el paso de análisis y la API con un servidor falso; falta correrla en un PR de verdad
 
 ## Fase 6 — Agente: Context Digester `[ ]`
 
@@ -96,6 +100,8 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
   con solo `commander` y `yaml` como dependencias.
 - **`blockingRisk` cambia el veredicto, no el riesgo.** El nivel (LOW/MEDIUM/HIGH) siempre se reporta con
   honestidad; solo el umbral que lo convierte en BLOCK es configurable.
+- **El hook falla abierto, el CI falla cerrado.** Un hook que se rompe no debe impedir trabajar (avisa y deja
+  pasar); en CI un error de la herramienta sí falla el job (código 1), y el BLOCK es un código distinto (2).
 - **Comando dual `fallout` / `guardian`.** El paquete se llama `fallout`
   pero el binario interno siempre se llamó `guardian`; en vez de romper lo
   que ya usabas, ambos nombres apuntan al mismo CLI.
