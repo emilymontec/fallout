@@ -1,129 +1,80 @@
-<div align="center">
-
 # fallout
 
-**detects what breaks. before you merge.**
+Guardián de blast-radius y arquitectura para pull requests, construido para usarse junto con **IBM Bob**. Es un proyecto de uso privado: no se despliega ni se publica en ningún servicio externo.
 
-<!-- landing page -->
-![fallout landing page](docs/readme_assets/landing.jpeg)
-
-</div>
-
----
-
-`fallout` scans any local Git project for the impact of a change — broken imports, drifted docs, untested modules — then hands the result to **IBM Bob** to complete the review.
+Una revisión de código normal solo mira el diff. El daño de un cambio casi siempre vive fuera de él: otros módulos que importan lo que cambió, documentación y especificaciones OpenAPI que siguen describiendo el comportamiento anterior, configuración, y decisiones de arquitectura que el cambio contradice sin que nadie lo note. `fallout` encuentra esos candidatos con evidencia concreta (archivo y línea), en cualquier proyecto local con git, sin necesidad de configurarlo antes. A partir de ahí, IBM Bob hace lo que un script no puede: lee la documentación de arquitectura, reparte el trabajo en tres roles especializados que corren en paralelo, escribe las pruebas que faltan y propone la corrección.
 
 ```
-node bin/guardian.mjs analyze --repo <path>          →  analyse one project
-node bin/guardian.mjs scan <path>                    →  risk report for every repo in the folder
-node bin/guardian.mjs prompt --repo <path> --copy    →  analysis + message ready to paste into Bob
-node bin/guardian.mjs install-modes                  →  install Bob modes (once)
-Bob (PR Guardian mode)                               →  3 parallel subagents → verdict + fix branch
+guardian scan <carpeta>   ->  tabla de riesgo para cada proyecto de la carpeta
+guardian prompt           ->  análisis + mensaje listo para pegar en Bob
+Bob (modo: PR Guardian)   ->  3 subagentes en paralelo -> veredicto + rama con la corrección
 ```
 
----
+## Qué detecta (JavaScript/TypeScript y Python, cualquier estructura de carpetas)
+- Exportaciones eliminadas y funciones cuya firma cambió, si algún otro archivo todavía las usa (incluso a través de reexportaciones tipo barrel o `__init__`).
+- Campos de modelos eliminados (Django, SQLAlchemy, Prisma) que aún se referencian en otro lugar.
+- Valores que el cambio quitó (ids, prefijos, claves) y que la documentación, las especificaciones, la configuración o el código de otros archivos todavía dan por hechos.
+- Diferencias entre el código y su especificación OpenAPI: rutas que se quitaron pero siguen documentadas, rutas nuevas que no se documentaron.
+- Variables de entorno nuevas que faltan en `.env.example`.
+- Módulos que cambiaron y a los que ningún test llega; opcionalmente corre los tests del propio proyecto con `--run-tests`.
 
-## What it detects
+## Instalación
 
-Works on **JavaScript / TypeScript** and **Python**, any folder structure.
-
-- Removed or renamed exports / functions still imported elsewhere (including barrel re-exports)
-- Removed model fields (Prisma, SQLAlchemy, Django) still referenced in other files
-- Removed values (IDs, keys, prefixes) still assumed present in docs, config, or code
-- OpenAPI drift: routes removed from code but still documented, or new routes not yet documented
-- New environment variables missing from `.env.example`
-- Changed modules with no test coverage — add `--run-tests` to also run the project's own test suite
-
-<!-- terminal -->
-![terminal working](docs/readme_assets/terminal.jpeg)
-
----
-
-## Getting started
-
-**Prerequisites:** Node.js and Git. Each project to analyse must be a Git repo with at least one commit.
+`fallout` es de uso privado — no está publicado en el registro de npm — pero se instala como
+comando global igual que cualquier paquete:
 
 ```bash
-# 1 — install
+git clone https://github.com/emilymontec/fallout.git
+cd fallout
 npm install
-
-# 2 — install Bob modes globally (once)
-node bin/guardian.mjs install-modes
-# → restart Bob after this
-
-# 3 — analyse a single project
-node bin/guardian.mjs analyze --repo "C:\path\to\your-project"
-# options: --base <branch> | --working | --last <N> | --run-tests | --json
-
-# 4 — scan all repos inside a folder
-node bin/guardian.mjs scan "C:\path\to\your-projects-folder"
-# options: --depth 3 (default 2) | --run-tests
-
-# 5 — generate the Bob prompt and copy it to the clipboard
-node bin/guardian.mjs prompt --repo "C:\path\to\your-project" --copy
+npm link              # deja disponibles los comandos `fallout` y `guardian` en cualquier carpeta
 ```
 
----
+Para actualizar más adelante: `git pull` dentro de la carpeta `fallout` (el link se mantiene).
 
-## Risk levels
-
-| Level | Meaning |
-|---|---|
-| 🔴 HIGH / BLOCK | Something removed or changed is still used elsewhere. Review before merging. |
-| 🟠 MEDIUM / REVIEW | Dependants, outdated docs, or code without tests found. |
-| 🟢 LOW / OK | No impact detected. |
-| ⚪ — | Nothing to compare (no changes). |
-
-<!-- level example -->
-![level example](docs/readme_assets/levels.jpeg)
-
----
-
-## Using Bob
-
-1. Run `node bin/guardian.mjs prompt --repo "C:\path\to\your-project" --copy`
-2. Open that project folder in Bob
-3. Select mode **🛡️ PR Guardian (Orchestrator)**
-4. Paste the message
-5. Approve the 3 parallel subagents when Bob asks
-
-<!-- agents -->
-![agents](docs/readme_assets/agents.jpeg)
-
-Bob writes its verdict to `.guardian/pr-review-<branch>.md` and any fixes to a new branch `bob/guardian-fix/<branch>`. Your original branch is never touched.
-
----
-
-## How it works
-
-`fallout` never writes to the projects it analyses. Scan results go to `reports/` in this repo. Bob's three roles follow least-privilege: the analyst reads and runs commands, the docs guardian touches only docs and specs, the test synthesizer touches only test files. Code fixes are proposed as a patch — you decide whether to apply them.
-
----
-
-## Structure
-
+## Primeros pasos
+```bash
+fallout install-modes                  # una vez: deja los modos de Bob listos en cualquier proyecto
+fallout scan "/ruta/a/tus/proyectos"
+fallout prompt --repo "/ruta/a/tu-proyecto" --copy
 ```
-bin/        CLI entry point
-src/        analysis engine
-docs/       user guide and assets
-estilos/    stylesheet for the info page
-index.html  project info page
-.bob/       Bob modes installed for this project
+`fallout` y `guardian` son el mismo comando — usa el que prefieras.
+Si no corriste `npm link`, cualquier comando funciona igual anteponiendo `node bin/guardian.mjs` desde la carpeta del proyecto.
+
+Guía completa, paso a paso: [`docs/GUIA_DE_USO.md`](docs/GUIA_DE_USO.md). Roadmap del proyecto: [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+## Comandos
+```
+fallout analyze [--repo DIR] [--base RAMA | --working | --last N] [--run-tests] [--json]
+fallout scan DIR [--depth 2] [--run-tests]
+fallout prompt [--repo DIR] [--copy]
+fallout install-modes [--project DIR]
+```
+Ayuda de cualquier comando: `fallout <comando> --help`.
+
+## Desarrollo
+```bash
+npm test          # corre la suite de tests (node --test, sin dependencias extra)
+npm run test:watch
 ```
 
----
+## Cómo está pensado
+El programa nunca escribe dentro de los proyectos que analiza salvo por una carpeta oculta, `.guardian/`, que se ignora automáticamente para git; `scan` ni siquiera toca eso, guarda todo en la carpeta `reports/` de este mismo repositorio. Los modos de Bob siguen el mismo principio de mínimo privilegio que el resto del diseño: el analista solo lee y ejecuta comandos, el guardián de documentación edita únicamente docs y especificaciones, el sintetizador de pruebas edita únicamente archivos de test, y el código de producción nunca se modifica directamente — solo se propone como un parche que una persona decide aplicar o no. Las correcciones tampoco tocan la rama original: siempre quedan en una rama nueva, `bob/guardian-fix/<rama>`.
 
-## Troubleshooting
+## Estructura
+```
+bin/            el comando de línea de comandos (fallout / guardian)
+src/core/       el motor de análisis (git, lenguajes, reporte, modos de Bob)
+src/utils/      utilidades compartidas
+src/agents/     agentes de IA (en construcción, ver docs/ROADMAP.md)
+src/output/     formatos de salida: JSON, HTML, GitHub Markdown (en construcción)
+tests/          suite de tests (node --test)
+examples/       proyectos de ejemplo para practicar o grabar demos
+docs/           guía de uso y roadmap
+estilos/        hoja de estilos de la página informativa (estilos/estilos.css)
+index.html      página informativa del proyecto
+.bob/           modos de Bob ya instalados para este mismo proyecto
+```
 
-| Error | Fix |
-|---|---|
-| `not inside a git repository` | `git init && git add . && git commit -m "init"` in that project |
-| `nothing to compare` | No changes found. Create a branch, make a change, or use `--last 1` |
-| Modes don't appear in Bob | Restart the Bob window. Or install per-project: `node bin/guardian.mjs install-modes --project "C:\path\to\project"` |
-| Path with spaces | Wrap the path in quotes |
-
----
-
-## Limitations
-
-Static heuristic analysis — finds candidates with evidence (file + line) but does not prove a break. Does not resolve path aliases in complex monorepos, runtime-constructed imports, or cross-repo dependencies. That reasoning gap is what Bob covers.
+## Límites honestos
+Es análisis estático basado en heurísticas: encuentra candidatos con evidencia (archivo y línea), no demuestra que algo vaya a romperse. No resuelve alias de rutas en monorepos complejos, imports que se construyen en tiempo de ejecución, ni dependencias entre repositorios distintos. Para eso está Bob: lee lo que el script no puede ver y razona sobre ello.

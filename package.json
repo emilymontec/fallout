@@ -1,13 +1,38 @@
 {
   "name": "fallout",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Guardián de blast-radius y arquitectura para revisar cambios de código antes de fusionarlos, construido para IBM Bob",
   "type": "module",
   "private": true,
-  "bin": { "guardian": "bin/guardian.mjs" },
-  "engines": { "node": ">=18" },
-  "scripts": {
-    "guardian": "node bin/guardian.mjs"
+  "license": "UNLICENSED",
+  "author": "Emily Monterrosa Castro",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/emilymontec/fallout.git"
   },
-  "dependencies": { "yaml": "^2.5.0" }
+  "keywords": [
+    "cli",
+    "git",
+    "code-review",
+    "static-analysis",
+    "blast-radius",
+    "pull-request",
+    "ibm-bob"
+  ],
+  "bin": {
+    "fallout": "bin/guardian.mjs",
+    "guardian": "bin/guardian.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "guardian": "node bin/guardian.mjs",
+    "test": "node --test",
+    "test:watch": "node --test --watch"
+  },
+  "dependencies": {
+    "commander": "^12.1.0",
+    "yaml": "^2.5.0"
+  }
 }

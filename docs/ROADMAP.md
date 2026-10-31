@@ -1,0 +1,96 @@
+# Roadmap: fallout v0.3 → v1.0
+
+Objetivo: pasar de "demo de hackathon" a herramienta instalable y confiable
+para uso diario en equipos pequeños. Sin depender únicamente de IBM Bob —
+los agentes de IA son intercambiables (Claude API, Bob, Llama local).
+
+Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
+
+---
+
+## Fase 0 — Setup de proyecto `[x]`
+
+- [x] Reestructurar carpetas: `src/core/`, `src/utils/`, `src/agents/`, `src/output/`, `tests/`, `examples/`
+- [x] Tests automatizados con el test runner nativo de Node (`node --test`) — sin dependencias nuevas
+- [x] GitHub Actions: corre los tests en cada push/PR (Node 18.x y 20.x)
+
+## Fase 1 — Instalable `[x]`
+
+- [x] `package.json` con metadata completa (`bin` dual `fallout`/`guardian`, `repository`, `license`, `keywords`)
+- [x] CLI reescrito con `commander` (antes: parseo manual de argumentos) — mismos comandos, mismo comportamiento, `--help` autogenerado
+- [x] Verificado con `npm link`: `fallout --help` y `guardian --help` funcionan como comando global
+- [ ] README actualizado con instalación + quick start (ver sección siguiente)
+
+## Fase 2 — Salida flexible `[ ]`
+
+- [ ] `src/output/` : `JsonFormatter`, `HtmlFormatter`, `MarkdownFormatter`, `GitHubFormatter`
+- [ ] `fallout analyze --output json|html|github|text`
+- [ ] Tests de cada formato
+
+## Fase 3 — Configuración de proyecto `[ ]`
+
+- [ ] `fallout.config.json` (ignorePatterns, languages, blockingRisk, customRules)
+- [ ] Jerarquía: flags de CLI > config file > defaults
+- [ ] `docs/configuration.md`
+
+## Fase 4 — Automatización local `[ ]`
+
+- [ ] `fallout install-hook` → pre-commit hook que bloquea si el veredicto es BLOCK
+- [ ] `fallout analyze --compare <branch>` (modo explícito de comparación)
+
+## Fase 5 — CI/CD `[ ]`
+
+- [ ] GitHub Action reusable que comenta el resultado en el PR
+- [ ] Ejemplo de workflow listo para copiar a otros repos
+
+## Fase 6 — Agente: Context Digester `[ ]`
+
+- [ ] Lee README/CONTRIBUTING/architecture docs y clasifica el tipo de proyecto
+- [ ] El análisis se adapta según el tipo detectado (librería vs API vs monorepo)
+- [ ] Motor de IA desacoplado: Claude API por defecto, Llama local como alternativa sin costo
+
+## Fase 7 — Agente: Impact Genealogist `[ ]`
+
+- [ ] Rastrea cascadas de dependencias más allá del primer nivel
+- [ ] Risk score ponderado por profundidad
+
+## Fase 8 — Agente: Test Oracle `[ ]`
+
+- [ ] Genera tests específicos al cambio (no templates genéricos)
+- [ ] Soporta Jest/node:test y Pytest según el proyecto
+
+## Fase 9 — Agente: Fix Verifier `[ ]`
+
+- [ ] Aplica el fix propuesto en una rama temporal, corre tests, verifica que no introduce nuevos problemas
+
+## Fase 10 — Historial y memoria `[ ]`
+
+- [ ] `.guardian/history.json`: registra cambios pasados y su impacto real
+- [ ] Insights basados en patrones repetidos
+
+## Fase 11 — Dashboard `[ ]`
+
+- [ ] Vista HTML navegable del análisis (sobre el `HtmlFormatter` de la Fase 2)
+
+## Fase 12 — Documentación completa `[ ]`
+
+- [ ] `docs/architecture.md`, `docs/agents.md`, `docs/api.md`, ejemplos reales
+
+---
+
+## Decisiones de diseño tomadas en el camino
+
+- **Node 18+, ESM nativo, cero dependencias pesadas.** Se usó el test runner
+  de Node (`node --test`) en vez de Jest para no cargar el proyecto con
+  devDependencies — ya es el mismo patrón usado en el demo de video
+  (`tests/pricing.test.js`).
+- **`UNLICENSED` por ahora.** El README dice explícitamente que fallout es
+  de uso privado; si más adelante se decide abrir el repo, cambiar a MIT es
+  un cambio de una línea en `package.json`.
+- **Comando dual `fallout` / `guardian`.** El paquete se llama `fallout`
+  pero el binario interno siempre se llamó `guardian`; en vez de romper lo
+  que ya usabas, ambos nombres apuntan al mismo CLI.
+- **Los agentes de IA (Fases 6-9) no dependen de un único proveedor.**
+  Bob 2.0 sigue siendo el flujo principal para el hackathon, pero el motor
+  de cada agente se escribe para aceptar cualquier backend (Claude API,
+  Llama local vía Ollama) — así fallout no queda atado a un solo producto.
