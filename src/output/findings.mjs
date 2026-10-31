@@ -48,6 +48,15 @@ export function toFindings(r) {
       evidence: s.hits.slice(0, 6).map(ev),
     });
   }
+  for (const t of r.touched) {
+    if (t.status === "deleted" || !t.cascade || t.cascade.weightedScore < 2) continue;
+    const levels = Object.entries(t.cascade.indirectByLevel).map(([lvl, n]) => `${n} at level ${lvl}`).join(", ");
+    add({
+      type: "cascading-impact", severity: "MEDIUM", file: t.file,
+      title: `\`${t.file}\` has a wide cascade of indirect consumers (weighted score ${t.cascade.weightedScore}: ${t.cascade.direct} direct${levels ? `, ${levels}` : ""})`,
+      evidence: t.consumers.slice(0, 6).map((c) => ({ file: c.file, line: null })),
+    });
+  }
   for (const x of r.spec.undocumentedRoutes) {
     add({ type: "undocumented-route", severity: "MEDIUM", file: x.file, title: `New route ${x.method} \`${x.path}\` is not in the OpenAPI spec`, evidence: [] });
   }

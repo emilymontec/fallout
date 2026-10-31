@@ -12,6 +12,10 @@ import { resolveConfig, ConfigError } from "../src/core/config.mjs";
 import { OutputFactory } from "../src/output/index.mjs";
 import { installModes, buildPrompt } from "../src/core/modes.mjs";
 import { installHook, uninstallHook } from "../src/core/hook.mjs";
+import { makeReader } from "../src/core/analyze.mjs";
+import { listFiles } from "../src/core/git.mjs";
+import { digestContext, renderContextMarkdown } from "../src/agents/context-digester.mjs";
+import { resolveProvider, PROVIDERS } from "../src/agents/providers/resolve.mjs";
 import { upsertComment, prNumberFromEvent, GitHubError } from "../src/ci/pr-comment.mjs";
 import { isGitRepo, repoRoot } from "../src/core/git.mjs";
 import { stamp } from "../src/utils/util.mjs";
@@ -40,17 +44,32 @@ function findRepos(dir, depth) {
   return out;
 }
 
+// Runs the (optional, opt-in) Context Digester. Never throws: on any problem (no credentials, no
+// network, a malformed AI response) it warns on stderr and falls back to the offline heuristic
+// classification, the same way the pre-commit hook fails open rather than blocking the user.
+async function maybeDigestContext(root, opts) {
+  if (!opts.withAi) return null;
+  let provider = null;
+  try {
+    provider = resolveProvider({ cli: { provider: opts.aiProvider, model: opts.aiModel, baseUrl: opts.aiBaseUrl } });
+  } catch (e) {
+    if (!opts.quiet) console.error(`[fallout] ${e.message}; continuing with the offline heuristic classification only.`);
+  }
+  return digestContext({ files: listFiles(root), read: makeReader(root), provider });
+}
+
 // opts comes straight from commander (kebab-case flags -> camelCase keys automatically).
-function runOne(repoArg, opts, outDir) {
+async function runOne(repoArg, opts, outDir) {
   const repo = path.resolve(repoArg || ".");
   if (!isGitRepo(repo)) throw new Error(`${repo} is not inside a git repository (run 'git init' and make a commit first)`);
   const root = repoRoot(repo);
   if (opts.compare && opts.base) throw new Error("use either --compare or --base, not both (they mean the same)");
-  const toOpts = { base: opts.compare ?? opts.base, working: opts.working, last: opts.last ? parseInt(opts.last, 10) : undefined, runTests: opts.runTests, depth: opts.depth ? parseInt(opts.depth, 10) : 2 };
+  const toOpts = { base: opts.compare ?? opts.base, working: opts.working, last: opts.last ? parseInt(opts.last, 10) : undefined, runTests: opts.runTests };
   // precedence: CLI flags > fallout.config.json > defaults (undefined = flag not given)
-  const resolvedConfig = resolveConfig({ root, cli: { config: opts.config, ignorePatterns: opts.ignorePatterns, languages: opts.languages?.map((l) => l.toLowerCase()), blockingRisk: opts.blockingRisk } });
+  const resolvedConfig = resolveConfig({ root, cli: { config: opts.config, ignorePatterns: opts.ignorePatterns, languages: opts.languages?.map((l) => l.toLowerCase()), blockingRisk: opts.blockingRisk, cascadeDepth: opts.cascadeDepth, projectType: opts.projectType, aiProvider: opts.aiProvider, aiModel: opts.aiModel, aiBaseUrl: opts.aiBaseUrl } });
+  const context = await maybeDigestContext(root, opts);
   const formatter = OutputFactory.create(opts.output ?? (opts.json ? "json" : "text"));
-  const r = analyze(root, { ...toOpts, resolvedConfig, writeExclude: !outDir });
+  const r = analyze(root, { ...toOpts, resolvedConfig, context, writeExclude: !outDir });
   const md = renderMarkdown(r);
   const dir = outDir ?? path.join(root, ".guardian");
   const files = writeReports(r, dir, md);
@@ -76,7 +95,18 @@ function withConfigOptions(cmd) {
     .addOption(new Option("--blocking-risk <level>", "risk level that turns the verdict into BLOCK: medium | high | none").argParser((v) => {
       if (!["MEDIUM", "HIGH", "NONE"].includes(v.toUpperCase())) throw new InvalidArgumentError("use medium, high or none");
       return v.toUpperCase();
-    }));
+    }))
+    .option("--cascade-depth <n>", "how many hops of indirect consumers to trace and weigh (1-8)", (v) => parseInt(v, 10))
+    .addOption(new Option("--project-type <type>", "override the detected project type (library, api, cli, webapp, monorepo, unknown)").choices(["library", "api", "cli", "webapp", "monorepo", "unknown"]));
+}
+
+// Flags for the optional Context Digester step (Phase 6): --with-ai, --ai-provider, --ai-model, --ai-base-url.
+function withAiOptions(cmd) {
+  return cmd
+    .option("--with-ai", "also run the Context Digester (classifies the project type; opt-in, may call a network API)")
+    .addOption(new Option("--ai-provider <name>", "AI provider: claude (needs $ANTHROPIC_API_KEY), ollama (local, no key), or none").choices(PROVIDERS))
+    .option("--ai-model <name>", "model name for the chosen provider")
+    .option("--ai-base-url <url>", "override the provider's API URL");
 }
 
 const program = new Command();
@@ -85,7 +115,7 @@ program
   .description("blast-radius & architecture guardian for pull requests (built for IBM Bob)")
   .version(version, "-v, --version");
 
-withConfigOptions(program
+const analyzeCmd = withConfigOptions(program
   .command("analyze")
   .description("Analyze one project. With no flags it decides by itself what to compare.")
   .option("--repo <dir>", "path to the project", ".")
@@ -97,23 +127,25 @@ withConfigOptions(program
   .option("--exit-code", "exit with code 2 when the verdict is BLOCK (1 is reserved for errors)")
   .addOption(new Option("--output <format>", "output format on stdout (text = markdown)").choices(OutputFactory.formats))
   .option("--json", "shortcut for --output json")
-  .option("--quiet", "print only the report (no status lines on stderr)"))
-  .action((opts) => {
+  .option("--quiet", "print only the report (no status lines on stderr)"));
+withAiOptions(analyzeCmd)
+  .action(async (opts) => {
     try {
-      const { r, body, files } = runOne(opts.repo, opts);
+      const { r, body, files } = await runOne(opts.repo, opts);
       console.log(body);
       if (opts.exitCode && r.verdict === "BLOCK") process.exitCode = 2;
       if (!opts.quiet) console.error(`\n[fallout] wrote ${files.md} and ${files.js}${files.extra ? ` and ${files.extra}` : ""}`);
     } catch (e) { fail(e); }
   });
 
-withConfigOptions(program
+const scanCmd = withConfigOptions(program
   .command("scan")
   .description("Analyze every git project inside DIR and write one summary table.")
   .argument("<dir>", "folder that contains your projects")
   .option("--depth <n>", "how many levels deep to look for .git folders", "2")
-  .option("--run-tests", "also run each project's own test suite"))
-  .action((dir, opts) => {
+  .option("--run-tests", "also run each project's own test suite"));
+withAiOptions(scanCmd)
+  .action(async (dir, opts) => {
     try {
       const depth = parseInt(opts.depth, 10);
       const repos = findRepos(dir, depth);
@@ -124,7 +156,7 @@ withConfigOptions(program
       for (const repo of repos) {
         try {
           const name = path.basename(repo);
-          const { r, files } = runOne(repo, { ...opts, depth: undefined }, path.join(out, name));
+          const { r, files } = await runOne(repo, { ...opts, depth: undefined }, path.join(out, name));
           rows.push({ r, files });
           console.error(`[fallout] ${name}: ${r.risk}`);
         } catch (e) { failed.push(`${path.basename(repo)}: ${e.message}`); }
@@ -140,7 +172,7 @@ withConfigOptions(program
     } catch (e) { fail(e); }
   });
 
-withConfigOptions(program
+const promptCmd = withConfigOptions(program
   .command("prompt")
   .description("Analyze + generate the ready-to-paste prompt for IBM Bob.")
   .option("--repo <dir>", "path to the project", ".")
@@ -148,10 +180,11 @@ withConfigOptions(program
   .option("--working", "analyze uncommitted changes only")
   .option("--last <n>", "compare against HEAD~N")
   .option("--run-tests", "also run the project's own test suite")
-  .option("--copy", "copy the prompt to the clipboard"))
-  .action((opts) => {
+  .option("--copy", "copy the prompt to the clipboard"));
+withAiOptions(promptCmd)
+  .action(async (opts) => {
     try {
-      const { r, root } = runOne(opts.repo, opts);
+      const { r, root } = await runOne(opts.repo, opts);
       if (r.skipped) throw new Error(`nothing to review: ${r.reasons[0]}`);
       const prompt = buildPrompt(r, CLI);
       writeFileSync(path.join(root, ".guardian", "bob-prompt.md"), prompt);
@@ -211,6 +244,27 @@ program
       if (e instanceof GitHubError && !opts.strict) console.error(`[fallout] warning: could not post the PR comment (${e.message}). The report is still in the job summary.`);
       else fail(e);
     }
+  });
+
+const contextCmd = program
+  .command("context")
+  .description("Run only the Context Digester: classify the project type (library / api / cli / webapp / monorepo). By default this is the offline heuristic only; --with-ai enriches it with an AI provider.")
+  .option("--repo <dir>", "path to the project", ".")
+  .addOption(new Option("--output <format>", "text (default) or json").choices(["text", "json"]));
+withAiOptions(contextCmd)
+  .action(async (opts) => {
+    try {
+      const root = repoRoot(path.resolve(opts.repo));
+      if (!opts.withAi) console.error("[fallout] note: --with-ai was not given, so this is the offline heuristic classification only (no network call).");
+      const ctx = await maybeDigestContext(root, { ...opts, withAi: true, quiet: opts.output === "json" });
+      const dir = path.join(root, ".guardian");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, "context.json"), JSON.stringify(ctx, null, 2));
+      const md = renderContextMarkdown(ctx);
+      writeFileSync(path.join(dir, "context.md"), md);
+      console.log(opts.output === "json" ? JSON.stringify(ctx, null, 2) : md);
+      if (!opts.output || opts.output === "text") console.error(`\n[fallout] wrote ${path.join(dir, "context.md")} and context.json`);
+    } catch (e) { fail(e); }
   });
 
 program.parseAsync(process.argv);

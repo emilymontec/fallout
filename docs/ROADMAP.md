@@ -48,16 +48,19 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
 - [x] Workflow propio (`.github/workflows/fallout.yml`), workflow para copiar (`examples/github-actions/`) y repo de práctica (`examples/ci-demo/`)
 - [ ] Verificación en GitHub real: la action solo se probó simulando el paso de análisis y la API con un servidor falso; falta correrla en un PR de verdad
 
-## Fase 6 — Agente: Context Digester `[ ]`
+## Fase 6 — Agente: Context Digester `[x]`
 
-- [ ] Lee README/CONTRIBUTING/architecture docs y clasifica el tipo de proyecto
-- [ ] El análisis se adapta según el tipo detectado (librería vs API vs monorepo)
-- [ ] Motor de IA desacoplado: Claude API por defecto, Llama local como alternativa sin costo
+- [x] Clasificador heurístico sin red (`src/agents/classify.mjs`): `library`/`api`/`cli`/`webapp`/`monorepo`/`unknown` a partir de `package.json`, dependencias y manifiestos de Python
+- [x] Refinamiento opcional por IA (`--with-ai`): lee README/ARCHITECTURE/CONTRIBUTING/ADRs, pide JSON estricto, valida la respuesta y cae a la heurística ante cualquier falla
+- [x] Motor de IA desacoplado (`src/agents/providers/`): `claude` (Anthropic API) por defecto si hay `$ANTHROPIC_API_KEY`, `ollama` local sin costo como alternativa, `none` para desactivarlo; `core/analyze.mjs` nunca importa `src/agents/`
+- [x] El análisis se adapta al tipo detectado: `library` trata todo export como API pública (si no hay `customRules.apiFiles`), `monorepo` sube a HIGH un cambio que cruza paquetes
+- [x] `fallout context` (comando standalone) y `analyze --with-ai` / `--project-type`; `fallout.config.json` gana sobre lo detectado
 
-## Fase 7 — Agente: Impact Genealogist `[ ]`
+## Fase 7 — Agente: Impact Genealogist `[x]`
 
-- [ ] Rastrea cascadas de dependencias más allá del primer nivel
-- [ ] Risk score ponderado por profundidad
+- [x] Cascada ponderada por profundidad: `touched[].cascade` sigue consumidores de 2º/3er orden (`cascadeDepth`, config/CLI) con peso `1/nivel`
+- [x] Nueva razón de riesgo y finding `cascading-impact` (MEDIUM) cuando el score ponderado ≥ 2, aunque ningún consumidor directo rompa nada por sí solo
+- [x] Los archivos de test nunca cuentan para el score
 
 ## Fase 8 — Agente: Test Oracle `[ ]`
 
@@ -100,6 +103,11 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
   con solo `commander` y `yaml` como dependencias.
 - **`blockingRisk` cambia el veredicto, no el riesgo.** El nivel (LOW/MEDIUM/HIGH) siempre se reporta con
   honestidad; solo el umbral que lo convierte en BLOCK es configurable.
+- **La IA nunca decide sola.** El digester solo clasifica el tipo de proyecto; la decisión de riesgo
+  sigue siendo 100% de `core/analyze.mjs`. Si el proveedor falla, se usa la heurística sin preguntar:
+  el mismo principio de "fail open" del hook de pre-commit.
+- **`core/analyze.mjs` no importa `src/agents/`.** Solo recibe un objeto plano (`opts.context`); así se
+  garantiza que cambiar o quitar el proveedor de IA nunca puede romper el motor determinístico.
 - **El hook falla abierto, el CI falla cerrado.** Un hook que se rompe no debe impedir trabajar (avisa y deja
   pasar); en CI un error de la herramienta sí falla el job (código 1), y el BLOCK es un código distinto (2).
 - **Comando dual `fallout` / `guardian`.** El paquete se llama `fallout`

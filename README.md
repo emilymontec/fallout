@@ -46,15 +46,31 @@ Guía completa, paso a paso: [`docs/GUIA_DE_USO.md`](docs/GUIA_DE_USO.md). Roadm
 ## Comandos
 ```
 fallout analyze [--repo DIR] [--base RAMA | --working | --last N] [--run-tests]
-                [--compare RAMA] [--output text|markdown|json|html|github] [--quiet] [--exit-code]
+                [--compare RAMA] [--project-type TIPO] [--cascade-depth N] [--with-ai]
+                [--output text|markdown|json|html|github] [--quiet] [--exit-code]
 fallout scan DIR [--depth 2] [--run-tests]
 fallout prompt [--repo DIR] [--copy]
 fallout install-modes [--project DIR]
 fallout install-hook [--repo DIR] [--force | --uninstall]
 fallout pr-comment [--file informe.md] [--pr N] [--repo dueño/repo]
+fallout context [--repo DIR] [--with-ai] [--ai-provider claude|ollama|none] [--output text|json]
 ```
 `analyze`, `scan` y `prompt` aceptan además los flags de configuración (`--config`, `--no-config`,
 `--ignore-patterns`, `--languages`, `--blocking-risk`). Ayuda de cualquier comando: `fallout <comando> --help`.
+
+## Agentes de IA (opcionales)
+El motor es siempre local y determinístico. El **Context Digester** clasifica el proyecto
+(`library`/`api`/`cli`/`webapp`/`monorepo`) y, si lo detecta como `library`, trata todo export como API
+pública; si es `monorepo`, un cambio que cruza paquetes sube a HIGH.
+```bash
+fallout context --repo .              # heurística, sin red, siempre disponible
+fallout analyze --with-ai             # + un proveedor de IA (claude o ollama local), opt-in
+fallout analyze --project-type library  # o decláralo tú mismo
+```
+El proveedor es intercambiable (`--ai-provider claude|ollama|none`, o `ai.provider` en la config) y el
+motor de análisis nunca lo importa directamente. Si falla, avisa y sigue con la heurística. Más allá del
+primer nivel, `--cascade-depth` controla cuántos saltos de consumidores indirectos se rastrean y se
+ponderan en el riesgo (Fase 7). Detalles: [`docs/agents.md`](docs/agents.md).
 
 ## Automatización
 ```bash
@@ -116,6 +132,7 @@ bin/            el comando de línea de comandos (fallout / guardian)
 src/core/       el motor de análisis (git, lenguajes, config, reporte, hook, modos de Bob)
 src/ci/         cliente de la API de GitHub para el comentario del PR
 action.yml      GitHub Action reutilizable
+src/agents/     Context Digester + proveedores de IA intercambiables (Fase 6)
 src/utils/      utilidades compartidas
 src/agents/     agentes de IA (en construcción, ver docs/ROADMAP.md)
 src/output/     formatos de salida: text, JSON, HTML, GitHub Markdown (OutputFactory)

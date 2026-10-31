@@ -21,7 +21,7 @@ export function componentOf(f) {
   return s[0];
 }
 
-const makeReader = (repo) => {
+export const makeReader = (repo) => {
   const cache = new Map();
   return (f) => {
     if (cache.has(f)) return cache.get(f);
@@ -111,7 +111,6 @@ function detectTestCommand(files, read) {
 export function analyze(repoInput, opts = {}) {
   const repo = repoRoot(repoInput);
   const project = path.basename(repo);
-  const depth = opts.depth ?? 2;
   const target = resolveTarget(repo, opts);
   if (opts.writeExclude !== false) ensureLocalExclude(repo);
 
@@ -119,8 +118,15 @@ export function analyze(repoInput, opts = {}) {
   const resolved = opts.resolvedConfig ?? resolveConfig({ root: repo });
   const cfg = resolved.config;
   const ignored = makeMatcher(cfg.ignorePatterns);
-  const isApiFile = makeMatcher(cfg.customRules.apiFiles);
+  // Phase 6: an explicit cfg.projectType (file/CLI) wins; otherwise fall back to what the
+  // Context Digester detected for this run (opts.context), if any.
+  const projectType = cfg.projectType ?? opts.context?.type ?? null;
+  const explicitApiFiles = cfg.customRules.apiFiles.length > 0;
+  // Libraries have no fixed "API folder": everything they export is the contract. Broaden
+  // "public API" to every non-test source file unless the project already defined apiFiles itself.
+  const isApiFile = !explicitApiFiles && projectType === "library" ? (f) => CODE.test(f) && !L.isTestFile(f) : makeMatcher(cfg.customRules.apiFiles);
   const isCoreFile = makeMatcher(cfg.customRules.coreFiles);
+  const depth = cfg.cascadeDepth;
   const langs = new Set(cfg.languages);
   const langOf = (f) => {
     const l = L.langOf(f);
@@ -128,7 +134,7 @@ export function analyze(repoInput, opts = {}) {
     if (l === "js") return langs.has(/\.(m|c)?tsx?$/.test(f) ? "typescript" : "javascript") ? l : null;
     return null;
   };
-  const base = { project, repo, generatedAt: new Date().toISOString(), target, config: { file: resolved.file ? path.relative(repo, resolved.file) || path.basename(resolved.file) : null, ...cfg } };
+  const base = { project, repo, generatedAt: new Date().toISOString(), target, projectType, context: opts.context ?? null, config: { file: resolved.file ? path.relative(repo, resolved.file) || path.basename(resolved.file) : null, ...cfg } };
   if (target.mode === "none") return { ...base, skipped: true, risk: "NONE", verdict: "NOTHING TO ANALYZE", reasons: [target.reason] };
 
   const changes = collectChanges(repo, target).filter((c) => !ignored(c.file));
@@ -190,6 +196,20 @@ export function analyze(repoInput, opts = {}) {
   }
   const closureFiles = new Set(consumerFiles);
   for (const t of touched) t.indirect.forEach((i) => closureFiles.add(i.file));
+
+  // ---- Phase 7: weighted cascade score (impact genealogist) ---------------
+  // Direct consumers count fully; each further level (already traced by indirectOf, up to
+  // cfg.cascadeDepth) counts for 1/level, so a long but real cascade still registers even when
+  // no single consumer directly breaks, instead of disappearing after the first hop.
+  const CASCADE_THRESHOLD = 2;
+  for (const t of touched) {
+    const direct = t.consumers.filter((c) => !c.isTest).length;
+    const indirectByLevel = {};
+    for (const i of t.indirect) { if (L.isTestFile(i.file)) continue; indirectByLevel[i.level] = (indirectByLevel[i.level] ?? 0) + 1; }
+    let weighted = direct;
+    for (const [lvl, n] of Object.entries(indirectByLevel)) weighted += n / Number(lvl);
+    t.cascade = { direct, indirectByLevel, weightedScore: Math.round(weighted * 100) / 100 };
+  }
 
   const usageCap = (name, pool, exclude) => findUsages(name, pool, exclude, read, 8);
   for (const item of [...breaking.removedExports, ...breaking.signatureChanges]) {
@@ -312,10 +332,14 @@ export function analyze(repoInput, opts = {}) {
   if (staleInCode.length) bump(2, `values removed by this change (${staleInCode.slice(0, 3).map((s) => `"${s.literal}"`).join(", ")}) are still relied on by consumer code`);
   if (tests.ran && !tests.passed) bump(2, `the project's own test suite fails (${tests.command})`);
   const apiBreaks = [...breaking.removedExports, ...breaking.signatureChanges].filter((x) => x.publicApi && !x.confirmedUsages?.length);
-  if (apiBreaks.length) bump(2, `${apiBreaks.length} breaking change(s) in files declared as public API (customRules.apiFiles): ${uniq(apiBreaks.map((x) => x.symbol)).slice(0, 4).map((x) => `\`${x}\``).join(", ")}`);
+  if (apiBreaks.length) bump(2, `${apiBreaks.length} breaking change(s) in files treated as public API (${explicitApiFiles ? "customRules.apiFiles" : `projectType=library`}): ${uniq(apiBreaks.map((x) => x.symbol)).slice(0, 4).map((x) => `\`${x}\``).join(", ")}`);
   const coreHits = touched.filter((t) => t.core && t.status !== "deleted" && t.consumers.some((c) => !c.isTest));
   if (coreHits.length) bump(1, `${coreHits.length} changed file(s) are declared as core (customRules.coreFiles) and other modules depend on them`);
-  if (ext.length) bump(1, `${uniq(ext.map((c) => c.component)).length} other component(s) depend on what changed`);
+  // Monorepos version and release packages independently, so a change reaching another package is
+  // a stronger signal than in a single-package project.
+  if (ext.length) bump(projectType === "monorepo" ? 2 : 1, `${uniq(ext.map((c) => c.component)).length} other component(s) depend on what changed${projectType === "monorepo" ? " (monorepo: treated as separately released packages)" : ""}`);
+  const cascadeHits = touched.filter((t) => t.status !== "deleted" && t.cascade.weightedScore >= CASCADE_THRESHOLD);
+  if (cascadeHits.length) bump(1, `cascading impact beyond direct dependents: ${cascadeHits.slice(0, 3).map((t) => `\`${t.file}\` (weighted score ${t.cascade.weightedScore} across ${Object.keys(t.cascade.indirectByLevel).length + (t.cascade.direct ? 1 : 0)} level(s))`).join(", ")}`);
   if (stale.some((s) => s.hits.some((h) => ["doc", "spec", "config"].includes(h.kind)))) bump(1, "docs / specs / config still describe values this change removed");
   if (spec.undocumentedRoutes.length) bump(1, `${spec.undocumentedRoutes.length} new API route(s) missing from the OpenAPI spec`);
   if (env.undocumented.length) bump(1, `new environment variable(s) not documented: ${env.undocumented.join(", ")}`);

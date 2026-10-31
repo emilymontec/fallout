@@ -10,7 +10,9 @@ export function renderMarkdown(r) {
   m.push(`# Guardian report: ${r.project}`, "");
   if (r.skipped) { m.push(`Nothing to analyze: ${r.reasons[0]}.`); return m.join("\n"); }
   m.push(`**Target:** ${r.target.label} · ${r.counts.changedFiles} changed file(s) (${r.counts.code} source, ${r.counts.tests} test, ${r.counts.docs} doc)`);
-  m.push(`**Risk:** ${ICON[r.risk]} ${r.risk} → **${r.verdict}**`, "");
+  m.push(`**Risk:** ${ICON[r.risk]} ${r.risk} → **${r.verdict}**`);
+  if (r.projectType) m.push(`**Project type:** \`${r.projectType}\`${r.context ? ` (${r.context.source}${r.context.provider ? ` / ${r.context.provider}` : ""})` : " (set explicitly)"}`);
+  m.push("");
   m.push("Why:", ...r.reasons.map((x) => `- ${x}`), "");
 
   const b = r.breaking;
@@ -40,6 +42,7 @@ export function renderMarkdown(r) {
     } else m.push("No other component imports what changed.");
     if (inn.length) m.push("", `Same component: ${inn.slice(0, 8).map((c) => `\`${c.file}\``).join(", ")}${inn.length > 8 ? ", ..." : ""}`);
     if (t.indirect.length) m.push("", `Second-order (depends on a consumer): ${t.indirect.slice(0, 8).map((c) => `\`${c.file}\``).join(", ")}${t.indirect.length > 8 ? ", ..." : ""}`);
+    if (t.cascade && t.cascade.weightedScore > t.cascade.direct) m.push("", `Weighted cascade score: **${t.cascade.weightedScore}** (direct: ${t.cascade.direct}, by level: ${Object.entries(t.cascade.indirectByLevel).map(([lvl, n]) => `L${lvl}: ${n}`).join(", ") || "none"})`);
     m.push("");
   }
   if (edges.size) {

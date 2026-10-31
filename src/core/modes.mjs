@@ -98,13 +98,20 @@ export function buildPrompt(r, cli) {
   const slug = (r.target.current || "changes").replace(/[^\w.-]+/g, "-");
   const docs = r.docsToRead?.length ? r.docsToRead.map((d) => `- ${d}`).join("\n") : "- (no architecture docs found: infer the architecture from the folder structure)";
   const ext = r.touched.flatMap((t) => t.consumers.filter((c) => c.external));
+  const ctx = r.context;
+  const ctxLine = r.projectType
+    ? `- Project type: ${r.projectType}${ctx ? ` (${ctx.source}${ctx.provider ? ` / ${ctx.provider}` : ""}, confidence ${ctx.confidence})` : " (set explicitly)"}.${ctx?.constraints?.length ? ` Constraints to respect: ${ctx.constraints.join("; ")}.` : ""}${ctx?.conventions?.length ? ` Conventions: ${ctx.conventions.join("; ")}.` : ""}`
+    : "- Project type: not detected (run `fallout context --with-ai` for a classified summary).";
+  const cascade = r.touched.filter((t) => t.cascade?.weightedScore >= 2);
   return [
     `Review the current changes of this project as if they were a pull request (${r.target.label}).`,
     "",
     "A deterministic analysis already ran. Do not redo it; verify its top findings and go beyond it.",
     `- Risk: ${r.risk} (${r.verdict}). Reasons: ${r.reasons.join("; ")}.`,
     `- ${r.touched.length} file(s) with touched exports, ${ext.length} external consumer file(s), ${r.stale.length} stale value(s), ${r.coverage.uncoveredChanged.length} uncovered changed module(s).`,
-    "- Full evidence: .guardian/report.md and .guardian/report.json",
+    ctxLine,
+    ...(cascade.length ? [`- Cascading impact beyond direct consumers: ${cascade.map((t) => `\`${t.file}\` (weighted ${t.cascade.weightedScore})`).join(", ")}.`] : []),
+    "- Full evidence: .guardian/report.md and .guardian/report.json" + (ctx ? " · project context: .guardian/context.md" : ""),
     `- Re-run any time: node ${q(cli)} analyze --repo . --json`,
     "",
     "Steps:",

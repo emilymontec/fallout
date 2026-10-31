@@ -51,6 +51,17 @@ test("JSON output validates against the published schema, with file:line evidenc
   } finally { cleanup(repo); }
 });
 
+test("JSON output includes a cascading-impact finding when a touched file has a high weighted cascade score", () => {
+  const touched = [{ file: "src/core.js", status: "modified", cascade: { direct: 2, indirectByLevel: { 2: 2, 3: 2 }, weightedScore: 3.67 }, consumers: [{ file: "src/mid1.js", line: null }] }];
+  const out = JSON.parse(OutputFactory.create("json").format(bare({ touched })));
+  const f = out.findings.find((x) => x.type === "cascading-impact");
+  assert.ok(f, "expected a cascading-impact finding");
+  assert.strictEqual(f.severity, "MEDIUM");
+  assert.match(f.title, /weighted score 3\.67/);
+  assert.match(f.title, /src\/core\.js/);
+  assert.strictEqual(f.evidence[0].file, "src/mid1.js");
+});
+
 test("JSON output also validates for skipped results, and the validator catches violations", () => {
   const out = JSON.parse(OutputFactory.create("json").format(skipped()));
   assert.deepStrictEqual(validate(out, RESULT_SCHEMA), []);

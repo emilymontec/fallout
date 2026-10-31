@@ -1,6 +1,6 @@
 {
   "name": "fallout",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Guardián de blast-radius y arquitectura para revisar cambios de código antes de fusionarlos, construido para IBM Bob",
   "type": "module",
   "private": true,
