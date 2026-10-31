@@ -18,6 +18,8 @@ import { digestContext, renderContextMarkdown } from "../src/agents/context-dige
 import { resolveProvider, PROVIDERS } from "../src/agents/providers/resolve.mjs";
 import { proposeTests } from "../src/agents/test-oracle.mjs";
 import { verifyFix, VerifyError } from "../src/agents/fix-verifier.mjs";
+import { recordEntry, loadHistory, computeInsights, clearHistory } from "../src/core/history.mjs";
+import { DashboardFormatter } from "../src/output/dashboard.mjs";
 import { upsertComment, prNumberFromEvent, GitHubError } from "../src/ci/pr-comment.mjs";
 import { isGitRepo, repoRoot } from "../src/core/git.mjs";
 import { stamp } from "../src/utils/util.mjs";
@@ -77,6 +79,7 @@ async function runOne(repoArg, opts, outDir) {
   const files = writeReports(r, dir, md);
   const body = formatter.format(r);
   if (!["md", "json"].includes(formatter.ext)) { files.extra = path.join(dir, `report.${formatter.ext}`); writeFileSync(files.extra, body); }
+  if (opts.history !== false) { try { recordEntry(path.join(root, ".guardian"), r); } catch { /* history is best-effort: never fail the analysis over it */ } }
   return { r, md, body, files, root };
 }
 
@@ -129,7 +132,8 @@ const analyzeCmd = withConfigOptions(program
   .option("--exit-code", "exit with code 2 when the verdict is BLOCK (1 is reserved for errors)")
   .addOption(new Option("--output <format>", "output format on stdout (text = markdown)").choices(OutputFactory.formats))
   .option("--json", "shortcut for --output json")
-  .option("--quiet", "print only the report (no status lines on stderr)"));
+  .option("--quiet", "print only the report (no status lines on stderr)")
+  .option("--no-history", "do not record this run in .guardian/history.json"));
 withAiOptions(analyzeCmd)
   .action(async (opts) => {
     try {
@@ -343,6 +347,52 @@ program
       if (e instanceof VerifyError) { console.error(`[fallout] ${e.message}`); process.exitCode = 1; }
       else fail(e);
     }
+  });
+
+program
+  .command("history")
+  .description("Show past analyses recorded in .guardian/history.json and the patterns found across them (Fase 10).")
+  .option("--repo <dir>", "path to the project", ".")
+  .option("--window <n>", "how many of the most recent runs to summarize", (v) => parseInt(v, 10), 30)
+  .option("--clear", "erase the recorded history for this project")
+  .addOption(new Option("--output <format>", "text (default) or json").choices(["text", "json"]))
+  .action((opts) => {
+    try {
+      const root = repoRoot(path.resolve(opts.repo));
+      const dir = path.join(root, ".guardian");
+      if (opts.clear) { clearHistory(dir); console.log("History cleared."); return; }
+      const entries = loadHistory(dir);
+      const insights = computeInsights(entries, { window: opts.window });
+      if (opts.output === "json") { console.log(JSON.stringify({ entries, insights }, null, 2)); return; }
+      if (!entries.length) { console.log("No history yet \u2014 run `fallout analyze` a few times first (or without --no-history)."); return; }
+      console.log(`${insights.total} run(s) recorded, summarizing the last ${insights.window}.`);
+      console.log(`Verdicts: OK ${insights.verdicts.OK} \u00b7 REVIEW ${insights.verdicts.REVIEW} \u00b7 BLOCK ${insights.verdicts.BLOCK}`);
+      if (insights.currentStreak) console.log(`Current streak: ${insights.currentStreak.length}x ${insights.currentStreak.verdict}`);
+      if (insights.topReasons.length) { console.log("\nMost common reasons:"); for (const r of insights.topReasons) console.log(`  - ${r.category}: ${r.count}/${insights.window} (${r.pct}%)`); }
+      if (insights.topFiles.length) { console.log("\nRepeat offenders:"); for (const f of insights.topFiles) console.log(`  - ${f.file}: flagged ${f.count}x (${f.blocks} BLOCK, ${f.reviews} REVIEW)`); }
+      console.log("\nRecent runs:");
+      for (const e of entries.slice(-10).reverse()) console.log(`  ${e.at}  ${e.verdict.padEnd(6)} ${e.risk.padEnd(6)} ${e.target}`);
+    } catch (e) { fail(e); }
+  });
+
+program
+  .command("dashboard")
+  .description("Render .guardian/dashboard.html: verdict trend, repeat-offender files and recurring reasons over past runs (Fase 11, built on the Fase 2 HtmlFormatter).")
+  .option("--repo <dir>", "path to the project", ".")
+  .option("--window <n>", "how many of the most recent runs to summarize", (v) => parseInt(v, 10), 30)
+  .option("--open", "print the file:// URL on stdout (does not open a browser itself)")
+  .action((opts) => {
+    try {
+      const root = repoRoot(path.resolve(opts.repo));
+      const dir = path.join(root, ".guardian");
+      const entries = loadHistory(dir);
+      const html = new DashboardFormatter({ version, window: opts.window }).format({ project: path.basename(root), entries });
+      mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, "dashboard.html");
+      writeFileSync(file, html);
+      console.log(entries.length ? `Dashboard written: ${file}` : `Dashboard written: ${file} (no history yet — it will fill in as you keep running \`fallout analyze\`)`);
+      if (opts.open) console.log(`file://${file}`);
+    } catch (e) { fail(e); }
   });
 
 program.parseAsync(process.argv);

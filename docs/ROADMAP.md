@@ -77,14 +77,17 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
 - [x] 100% determinístico, sin proveedor de IA — igual que el resto de `core/`
 - [x] `fallout verify-fix` (`--patch`, `--base`, `--skip-tests`, `--keep`, `--output json`), código de salida 1 si no se verifica
 
-## Fase 10 — Historial y memoria `[ ]`
+## Fase 10 — Historial y memoria `[x]`
 
-- [ ] `.guardian/history.json`: registra cambios pasados y su impacto real
-- [ ] Insights basados en patrones repetidos
+- [x] `.guardian/history.json`: cada `analyze` (salvo `--no-history`) guarda un resumen compacto de la corrida; ventana rotativa de 200, best-effort (nunca rompe el análisis)
+- [x] Insights deterministas, sin IA: razones agrupadas por categoría (`classifyReason`), archivos reincidentes, racha de veredictos (`computeInsights`)
+- [x] `fallout history` (`--window`, `--clear`, `--output json`)
 
-## Fase 11 — Dashboard `[ ]`
+## Fase 11 — Dashboard `[x]`
 
-- [ ] Vista HTML navegable del análisis (sobre el `HtmlFormatter` de la Fase 2)
+- [x] `DashboardFormatter` (`src/output/dashboard.mjs`), construido sobre el mismo enfoque del `HtmlFormatter` de la Fase 2: un archivo, sin scripts, CSP sin red
+- [x] Conteo de veredictos, línea de tiempo, razones más comunes y archivos reincidentes — mismos insights que `fallout history`, solo que renderizados
+- [x] `fallout dashboard` (`--window`, `--open`), con un estado vacío claro si todavía no hay historial
 
 ## Fase 12 — Documentación completa `[ ]`
 
@@ -114,6 +117,12 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
   (y variables `npm_*`), y Node se niega a correr los tests anidados — reportando éxito sin haber
   corrido nada. `cleanSpawnEnv()` (`src/utils/util.mjs`) limpia esas variables antes de cualquier
   `spawnSync` de los tests del proyecto, tanto en `--run-tests` como en `verify-fix`.
+- **El historial guarda un resumen, no el reporte completo.** `report.json` ya tiene el detalle de la
+  corrida actual; `history.json` es para ver tendencia entre corridas, así que solo guarda lo que hace
+  falta para eso (veredicto, razones, archivos tocados) — mantiene el archivo chico incluso con 200 entradas.
+- **`classifyReason` depende del texto exacto de las razones en `core/analyze.mjs`.** Es la forma más
+  simple de convertir texto libre en categorías contables sin IA; el riesgo es que si cambia la redacción
+  de una razón, hay que actualizar el regex correspondiente — documentado con un comentario en el código.
 - **Fix Verifier no usa IA.** Aplicar un patch, correr tests y volver a analizar es 100% mecánico; meter
   un modelo ahí solo añadiría latencia y una fuente más de fallo sin necesidad.
 - **La IA nunca decide sola.** El digester solo clasifica el tipo de proyecto; la decisión de riesgo

@@ -56,6 +56,8 @@ fallout pr-comment [--file informe.md] [--pr N] [--repo dueño/repo]
 fallout context [--repo DIR] [--with-ai] [--ai-provider claude|ollama|none] [--output text|json]
 fallout generate-tests [--repo DIR] [--with-ai] [--apply] [--limit N]
 fallout verify-fix --patch fix.patch [--repo DIR] [--base REF] [--skip-tests] [--keep]
+fallout history [--repo DIR] [--window N] [--clear] [--output text|json]
+fallout dashboard [--repo DIR] [--window N] [--open]
 ```
 `analyze`, `scan` y `prompt` aceptan además los flags de configuración (`--config`, `--no-config`,
 `--ignore-patterns`, `--languages`, `--blocking-risk`). Ayuda de cualquier comando: `fallout <comando> --help`.
@@ -78,6 +80,12 @@ ponderan en el riesgo (Fase 7).
 pegar; con `--with-ai`: código real, en el framework que ya usa el proyecto). `fallout verify-fix` aplica
 un patch en un `git worktree` temporal —tu checkout nunca se toca—, corre los tests y vuelve a analizar
 para confirmar que no deja un BLOCK nuevo (Fases 8 y 9). Detalles: [`docs/agents.md`](docs/agents.md).
+
+## Historial y dashboard
+Cada `analyze` (salvo `--no-history`) guarda un resumen en `.guardian/history.json`. `fallout history`
+muestra razones y archivos que se repiten; `fallout dashboard` genera `.guardian/dashboard.html` —un
+archivo navegable, sin red ni scripts, con la tendencia de veredictos a lo largo del tiempo. Detalles:
+[`docs/history-and-dashboard.md`](docs/history-and-dashboard.md).
 
 ## Automatización
 ```bash
@@ -142,7 +150,7 @@ action.yml      GitHub Action reutilizable
 src/agents/     Context Digester, Test Oracle, Fix Verifier + proveedores de IA intercambiables
 src/utils/      utilidades compartidas
 src/agents/     agentes de IA (en construcción, ver docs/ROADMAP.md)
-src/output/     formatos de salida: text, JSON, HTML, GitHub Markdown (OutputFactory)
+src/output/     formatos de salida: text, JSON, HTML, GitHub Markdown, dashboard (OutputFactory)
 tests/          suite de tests (node --test)
 examples/       proyectos de ejemplo para practicar o grabar demos
 docs/           guía de uso y roadmap
