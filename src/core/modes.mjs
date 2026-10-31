@@ -1,4 +1,11 @@
-// Bob integration: custom modes (installed once, globally) + an auto-generated hand-off prompt.
+// Hand-off to whichever AI coding agent the person uses. Two independent paths:
+//  - Bob-specific: a custom_modes.yaml in Bob's own schema (buildModes/installModes) — optional,
+//    for people who specifically use IBM Bob and want its native subagent/mode support.
+//  - Agent-agnostic: a plain AGENTS.md section (buildAgentsMd/installAgentsMd) that any coding
+//    agent reading that file can follow (Claude Code, Cursor, Copilot, Aider, Codex CLI, ...).
+// buildPrompt() (the output of `fallout prompt`) defaults to agent-neutral wording and only switches
+// to Bob-specific phrasing (its exact subagent names, its branch-naming convention) when asked for it
+// with `agent: "bob"` — neither path is required for the other to work.
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -94,7 +101,74 @@ export function installModes({ cli, project }) {
   return { file, backup, slugs: mine.map((m) => m.slug), replaced };
 }
 
-export function buildPrompt(r, cli) {
+// AGENTS.md (https://agents.md) is an emerging convention — a plain markdown file, no special
+// schema — that several coding agents already read on their own (Claude Code, Cursor, Codex CLI,
+// Aider, Copilot Workspace...). This is the agent-agnostic alternative to Bob's custom_modes.yaml:
+// the exact same four roles, described in prose instead of a tool-specific YAML structure.
+const AGENTS_MD_MARKER_START = "<!-- fallout:agents-md:start -->";
+const AGENTS_MD_MARKER_END = "<!-- fallout:agents-md:end -->";
+
+export function buildAgentsMd(cli) {
+  const analyze = `node ${q(cli)} analyze --repo . --json`;
+  return [
+    AGENTS_MD_MARKER_START,
+    "## fallout: blast-radius review",
+    "",
+    "Before reviewing any change for its impact on the rest of the system, run fallout's deterministic",
+    `analysis (skip if \`.guardian/report.json\` is already current): \`${analyze}\`.`,
+    "Read the architecture/decision docs it lists under `docsToRead` before anything else.",
+    "",
+    "Work this as four roles. If you can run sub-tasks in parallel, spawn one per role (ask for",
+    "approval first); otherwise do them one after another in this same session:",
+    "",
+    "1. **Blast-radius analyst** (read-only): start from `.guardian/report.json`. Verify its top",
+    "   findings by opening the cited `file:line`. Reason about dependencies a static tool can't see",
+    "   (runtime config, dashboards, other repos, contracts). Never modifies files.",
+    "2. **API & docs guardian**: use the `stale`, `spec` and `env` sections of the report. Fix only",
+    "   docs, OpenAPI/API specs and env-var examples — never production code. Prefer additive spec",
+    "   changes; if a change contradicts an accepted ADR, draft a new superseding ADR instead of",
+    "   editing the old one.",
+    "3. **Test synthesizer**: use the `coverage` and `touched` sections. Add tests next to the",
+    "   existing ones, following their conventions; at least one contract test per affected consumer.",
+    "   Edits only test files.",
+    "4. **Orchestrator** (you, afterward): collect the three findings into one verdict (BLOCK / REVIEW",
+    "   / OK) with evidence for each, written to `.guardian/pr-review-<branch>.md`.",
+    "",
+    "Fixes: prefer a backward-compatible change. Commit docs and test fixes on a new branch,",
+    "`fallout/fix/<branch>` — never push to the author's branch. Propose production-code fixes only as",
+    "`.guardian/suggested-fix.patch` for a human to apply (verify it first: `fallout verify-fix --patch",
+    "<file>`, Fase 9 — it applies the patch in an isolated git worktree and re-runs the tests and the",
+    "analyzer without touching your branch). Say \"fixed\" only after they pass.",
+    "",
+    "Every finding needs evidence (`file:line` or command output). Report what would have failed",
+    "before merge, not a guess at impact; report measured time, not an estimate.",
+    AGENTS_MD_MARKER_END,
+  ].join("\n");
+}
+
+// Writes (or updates) the fallout section of AGENTS.md at the project root, leaving the rest of the
+// file — whatever else the project's own AGENTS.md says — untouched, the same merge philosophy
+// installModes() uses for custom_modes.yaml. AGENTS.md is always project-local; there is no
+// global/home-directory equivalent of Bob's per-user install.
+export function installAgentsMd({ cli, project }) {
+  const file = path.join(project, "AGENTS.md");
+  const cliForAgents = path.relative(project, cli).split(path.sep).join("/");
+  const section = buildAgentsMd(cliForAgents);
+  if (!existsSync(file)) { writeFileSync(file, `${section}\n`); return { file, backup: null, updated: false }; }
+
+  const backup = `${file}.bak-${Date.now()}`;
+  copyFileSync(file, backup);
+  const current = readFileSync(file, "utf8");
+  const start = current.indexOf(AGENTS_MD_MARKER_START);
+  const end = current.indexOf(AGENTS_MD_MARKER_END);
+  let next;
+  if (start !== -1 && end !== -1) next = `${current.slice(0, start)}${section}${current.slice(end + AGENTS_MD_MARKER_END.length)}`;
+  else next = `${current.replace(/\n*$/, "\n\n")}${section}\n`;
+  writeFileSync(file, next);
+  return { file, backup, updated: start !== -1 };
+}
+
+export function buildPrompt(r, cli, { agent = "generic" } = {}) {
   const slug = (r.target.current || "changes").replace(/[^\w.-]+/g, "-");
   const docs = r.docsToRead?.length ? r.docsToRead.map((d) => `- ${d}`).join("\n") : "- (no architecture docs found: infer the architecture from the folder structure)";
   const ext = r.touched.flatMap((t) => t.consumers.filter((c) => c.external));
@@ -103,6 +177,14 @@ export function buildPrompt(r, cli) {
     ? `- Project type: ${r.projectType}${ctx ? ` (${ctx.source}${ctx.provider ? ` / ${ctx.provider}` : ""}, confidence ${ctx.confidence})` : " (set explicitly)"}.${ctx?.constraints?.length ? ` Constraints to respect: ${ctx.constraints.join("; ")}.` : ""}${ctx?.conventions?.length ? ` Conventions: ${ctx.conventions.join("; ")}.` : ""}`
     : "- Project type: not detected (run `fallout context --with-ai` for a classified summary).";
   const cascade = r.touched.filter((t) => t.cascade?.weightedScore >= 2);
+  const isBob = agent === "bob";
+  const branch = isBob ? `bob/guardian-fix/${slug}` : `fallout/fix/${slug}`;
+  const spawnStep = isBob
+    ? "2. Spawn three subagents in parallel (I will approve): blast-radius-analyst, api-docs-guardian, test-synthesizer."
+    : "2. Work this as three roles — blast-radius analyst (read-only), API/docs guardian (docs and specs only), test synthesizer (tests only). Run them as parallel sub-tasks if your tool supports it (ask for approval first); otherwise do the three one after another in this same session.";
+  const fallbackLine = isBob
+    ? "If subagents are not available in this version of Bob, do the three analyses one after another in this task."
+    : "Full role descriptions (what each may read or edit): see the \"fallout\" section of AGENTS.md if `fallout install-modes --target agents-md` was run, or docs/agents.md in the fallout repo.";
   return [
     `Review the current changes of this project as if they were a pull request (${r.target.label}).`,
     "",
@@ -117,11 +199,11 @@ export function buildPrompt(r, cli) {
     "Steps:",
     "1. Read these architecture / decision / API docs first:",
     docs,
-    "2. Spawn three subagents in parallel (I will approve): blast-radius-analyst, api-docs-guardian, test-synthesizer.",
+    spawnStep,
     `3. Write your verdict to .guardian/pr-review-${slug}.md (BLOCK / REVIEW / OK, evidence for every finding).`,
-    `4. Propose a backward-compatible fix: docs and tests committed on branch bob/guardian-fix/${slug}; production code only as .guardian/suggested-fix.patch.`,
+    `4. Propose a backward-compatible fix: docs and tests committed on branch ${branch}; production code only as .guardian/suggested-fix.patch (verify it first with \`fallout verify-fix --patch <file>\` before saying it's fixed — it applies in an isolated git worktree, so your branch is never touched).`,
     "5. Re-run the tests and the analyzer on the fix branch before saying it is fixed.",
     "",
-    "If subagents are not available in this version of Bob, do the three analyses one after another in this task.",
+    fallbackLine,
   ].join("\n");
 }

@@ -3,7 +3,7 @@
 #   # .pre-commit-config.yaml
 #   repos:
 #     - repo: https://github.com/emilymontec/fallout
-#       rev: v0.10.0          # pin a tag; never track a moving branch here
+#       rev: v0.11.0          # pin a tag; never track a moving branch here
 #       hooks:
 #         - id: fallout
 #

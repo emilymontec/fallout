@@ -1,5 +1,11 @@
 # Agentes de IA (Fase 6)
 
+> Esta página cubre los agentes del motor (Context Digester, Impact Genealogist, Test Oracle, Fix
+> Verifier), que ya usan un proveedor de IA intercambiable o ninguno. Para el paso final —entregarle el
+> análisis a un agente de IA interactivo para que termine la revisión— ver la sección
+> [Entrega a un agente de IA](#entrega-a-un-agente-de-ia-prompt-e-install-modes) más abajo: tampoco está
+> atado a un solo agente.
+
 El motor de análisis (`src/core/`) es siempre local, determinístico y sin red. Los **agentes** son
 estrictamente aditivos: hoy solo existe el **Context Digester**, que clasifica el tipo de proyecto. Nunca
 se ejecutan solos: el análisis sigue funcionando igual sin ellos.
@@ -122,3 +128,39 @@ fallout verify-fix --patch fix.patch --base origin/main --output json
 `ok: true` solo cuando los tests pasan (o no corrieron) **y** el veredicto no es BLOCK. Sale con código 1
 si no se verifica — útil para encadenarlo en CI antes de aplicar un fix propuesto por un agente. El patch
 puede venir de `git diff`, `git format-patch`, o de cualquier agente (incluido el propio Test Oracle).
+
+## Entrega a un agente de IA (`prompt` e `install-modes`)
+
+El análisis determinístico termina en un veredicto con evidencia; terminar la revisión (leer la
+arquitectura, repartir el trabajo en roles, escribir lo que falta, proponer la corrección) es trabajo para
+un agente de IA interactivo — **cualquiera que uses**, no solo IBM Bob.
+
+### `fallout prompt` — el mensaje de contexto
+
+```bash
+fallout prompt                  # por defecto: redacción neutral, para cualquier agente
+fallout prompt --agent bob       # redacción exacta y convención de ramas de IBM Bob
+```
+Ambos llevan el mismo contenido (veredicto, evidencia, tipo de proyecto detectado, impacto en cascada) —
+lo único que cambia es la redacción de los pasos y el nombre de rama sugerido
+(`fallout/fix/<rama>` vs `bob/guardian-fix/<rama>`). Se guarda en `.guardian/prompt.md`
+(`bob-prompt.md` con `--agent bob`).
+
+### `fallout install-modes` — instrucciones persistentes
+
+| | `--target bob` (por defecto) | `--target agents-md` |
+| --- | --- | --- |
+| Qué escribe | `.bob/settings/custom_modes.yaml` (global) o `<proyecto>/.bob/custom_modes.yaml` | `<proyecto>/AGENTS.md` (siempre local al proyecto) |
+| Formato | el esquema de modos propio de Bob (`slug`, `roleDefinition`, `groups` con permisos de archivo por regex) | markdown plano, sin esquema — cualquier agente que lea `AGENTS.md` lo entiende (Claude Code, Cursor, Copilot, Aider, Codex CLI...) |
+| Instalación global | sí (`--project` opcional) | no — `AGENTS.md` siempre necesita `--project <carpeta>` |
+| Fusión con lo existente | mezcla por `slug`, conserva tus otros modos | reemplaza solo la sección `<!-- fallout:agents-md:start -->...end -->`, conserva el resto de tu `AGENTS.md` |
+
+Los cuatro roles son los mismos en los dos formatos: orquestador, analista de blast radius (solo lectura),
+guardián de docs/API (solo edita docs y specs) y sintetizador de tests (solo edita tests) — mismo
+principio de mínimo privilegio, nada atado a la implementación de un agente en particular.
+
+```bash
+fallout install-modes                                   # modos de Bob, global
+fallout install-modes --project .                        # modos de Bob, solo este proyecto
+fallout install-modes --target agents-md --project .      # AGENTS.md, cualquier agente
+```

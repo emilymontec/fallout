@@ -6,6 +6,7 @@ import { writeFileSync, mkdtempSync, rmSync, existsSync, readFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { verifyFix, VerifyError } from "../src/agents/fix-verifier.mjs";
+import { installHook } from "../src/core/hook.mjs";
 import { makeRepo, write, commit, git, cleanup } from "./helpers.mjs";
 
 function writePatch(text) {
@@ -120,6 +121,18 @@ test("--keep (keep: true) leaves the worktree on disk for inspection instead of 
     assert.ok(r.worktree && existsSync(r.worktree));
     assert.ok(existsSync(path.join(r.worktree, "src", "pricing.js")));
     git(repo, ["worktree", "remove", r.worktree, "--force"]);
+  } finally { cleanup(repo); }
+});
+
+test("verifyFix works correctly even when the repo also has `fallout install-hook` installed (worktrees share .git/hooks)", { skip: process.platform === "win32" }, async () => {
+  const repo = pricingRepo();
+  try {
+    installHook(repo, { cli: "/dev/null" }); // content doesn't matter here, only that a hook exists
+    const good = await verifyFix({ repoInput: repo, patchFile: writePatch(realPatch(repo, "src/pricing.js", GOOD_SRC)), runTests: false });
+    assert.strictEqual(good.ok, true, "the hook must not interfere with verify-fix's own internal commit");
+    const bad = await verifyFix({ repoInput: repo, patchFile: writePatch(realPatch(repo, "src/pricing.js", BAD_SRC)), runTests: false });
+    assert.strictEqual(bad.ok, false);
+    assert.strictEqual(bad.analysis.verdict, "BLOCK", "the BLOCK must come from verify-fix's own re-analysis, not from the hook rejecting its internal commit");
   } finally { cleanup(repo); }
 });
 

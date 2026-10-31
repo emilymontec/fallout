@@ -158,3 +158,16 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
   Bob 2.0 sigue siendo el flujo principal para el hackathon, pero el motor
   de cada agente se escribe para aceptar cualquier backend (Claude API,
   Llama local vía Ollama) — así fallout no queda atado a un solo producto.
+- **El paso de entrega a un agente (`prompt`/`install-modes`) se generalizó más allá de Bob.** El motor
+  y los agentes de la Fase 6-9 ya aceptaban cualquier proveedor de IA; lo único que seguía atado a Bob era
+  el formato de salida de este último paso. `buildPrompt` ahora es agnóstico de agente por defecto
+  (`agent: "bob"` para la redacción y convención de ramas exactas de Bob) e `install-modes --target
+  agents-md` escribe una sección en `AGENTS.md` (markdown plano, sin el esquema YAML propio de Bob) que
+  cualquier agente que lea ese archivo entiende. Ninguno de los dos caminos es obligatorio para que el
+  otro funcione. `modes.mjs` no tenía tests dedicados antes de este cambio — ahora sí (`tests/modes.test.mjs`).
+- **Bug real encontrado al generalizar (y corregido):** un `git worktree` comparte `.git/hooks` con el
+  repositorio principal, así que si un proyecto tenía `fallout install-hook` instalado, el commit interno
+  de `verify-fix` (Fase 9) disparaba ese mismo hook, que volvía a analizar el mismo patch y rechazaba el
+  commit — `verify-fix` fallaba con un error de git en vez de devolver su propio veredicto. El commit
+  interno de `fix-verifier.mjs` ahora usa `--no-verify` (es un paso interno de la propia verificación, no
+  un commit real del desarrollador), con test de regresión.

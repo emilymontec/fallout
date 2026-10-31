@@ -45,7 +45,12 @@ function applyPatch(worktree, patchFile) {
   git(worktree, ["add", "-A"]);
   const status = git(worktree, ["status", "--porcelain"]);
   if (!status.trim()) throw new VerifyError("the patch applied but changed nothing (already applied, or an empty diff)", "empty-patch");
-  git(worktree, ["commit", "-q", "-m", "fallout: candidate fix (verify-fix)"]);
+  // --no-verify: this commit is an internal step of the verification itself, not a real commit the
+  // developer is making. Without it, a repo that also has `fallout install-hook` installed would run
+  // its own pre-commit hook here — which shares .git/hooks with every worktree — re-analyzing the very
+  // same patch this command exists to verify, and rejecting this internal commit over a BLOCK verdict
+  // the re-analysis step below already reports on its own terms.
+  git(worktree, ["commit", "-q", "--no-verify", "-m", "fallout: candidate fix (verify-fix)"]);
 }
 
 function runTests(worktree, timeoutSec) {

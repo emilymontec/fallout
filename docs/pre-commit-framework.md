@@ -20,7 +20,7 @@ hooks (Python, shell, lo que sea) con esa herramienta.
 # .pre-commit-config.yaml, en el repo que querés proteger (de cualquier lenguaje)
 repos:
   - repo: https://github.com/emilymontec/fallout
-    rev: v0.10.0          # fijá un tag, nunca sigas una rama
+    rev: v0.11.0          # fijá un tag, nunca sigas una rama
     hooks:
       - id: fallout
 ```
