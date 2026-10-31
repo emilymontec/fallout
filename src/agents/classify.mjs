@@ -1,10 +1,11 @@
+import { tryJson } from "../utils/util.mjs";
+
 // Deterministic, offline project-type classifier (no AI, no network): the always-available fallback
 // and starting guess for the Context Digester. Pure function of file names + a couple of manifests.
 export const PROJECT_TYPES = ["library", "api", "cli", "webapp", "monorepo", "unknown"];
 
 const API_DEPS = ["express", "fastify", "koa", "hapi", "@nestjs/core", "restify", "flask", "fastapi", "django", "djangorestframework"];
 const WEB_DEPS = ["react", "react-dom", "vue", "@angular/core", "svelte", "next", "nuxt", "solid-js"];
-const tryJson = (read, f) => { try { return JSON.parse(read(f)); } catch { return null; } };
 
 export function classifyProject({ files, read }) {
   const signals = [];

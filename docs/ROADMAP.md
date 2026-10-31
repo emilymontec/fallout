@@ -62,14 +62,20 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
 - [x] Nueva razón de riesgo y finding `cascading-impact` (MEDIUM) cuando el score ponderado ≥ 2, aunque ningún consumidor directo rompa nada por sí solo
 - [x] Los archivos de test nunca cuentan para el score
 
-## Fase 8 — Agente: Test Oracle `[ ]`
+## Fase 8 — Agente: Test Oracle `[x]`
 
-- [ ] Genera tests específicos al cambio (no templates genéricos)
-- [ ] Soporta Jest/node:test y Pytest según el proyecto
+- [x] Detecta el framework de test del proyecto sin red (`node:test`/`jest`/`vitest`/`mocha`/`pytest`/`unittest`), mirando primero los tests existentes y luego las dependencias
+- [x] Infiere dónde debe vivir el nuevo test copiando la convención de nombres que ya usa el proyecto
+- [x] Prompt específico al cambio real (código + símbolos sin cobertura + un test existente como referencia de estilo) — nunca una plantilla genérica
+- [x] Sin IA: entrega el prompt listo para pegar. Con `--with-ai`: código real; `--apply` lo escribe solo si el archivo no existe
+- [x] `fallout generate-tests` (`--limit`, `--apply`, `--with-ai`)
 
-## Fase 9 — Agente: Fix Verifier `[ ]`
+## Fase 9 — Agente: Fix Verifier `[x]`
 
-- [ ] Aplica el fix propuesto en una rama temporal, corre tests, verifica que no introduce nuevos problemas
+- [x] Aplica el patch en un `git worktree` temporal y detached — el checkout del desarrollador nunca se toca
+- [x] Corre los tests del proyecto (mismo detector que `--run-tests`) y vuelve a correr `fallout analyze` para confirmar que no introduce un BLOCK nuevo
+- [x] 100% determinístico, sin proveedor de IA — igual que el resto de `core/`
+- [x] `fallout verify-fix` (`--patch`, `--base`, `--skip-tests`, `--keep`, `--output json`), código de salida 1 si no se verifica
 
 ## Fase 10 — Historial y memoria `[ ]`
 
@@ -103,6 +109,13 @@ Estado de cada fase: `[ ]` pendiente · `[~]` en progreso · `[x]` listo.
   con solo `commander` y `yaml` como dependencias.
 - **`blockingRisk` cambia el veredicto, no el riesgo.** El nivel (LOW/MEDIUM/HIGH) siempre se reporta con
   honestidad; solo el umbral que lo convierte en BLOCK es configurable.
+- **Bug real encontrado y corregido en el camino:** correr `npm test` (u otro comando que use
+  `node --test`) *dentro* de un proceso que ya es `npm test`/`node --test` hereda `NODE_TEST_CONTEXT`
+  (y variables `npm_*`), y Node se niega a correr los tests anidados — reportando éxito sin haber
+  corrido nada. `cleanSpawnEnv()` (`src/utils/util.mjs`) limpia esas variables antes de cualquier
+  `spawnSync` de los tests del proyecto, tanto en `--run-tests` como en `verify-fix`.
+- **Fix Verifier no usa IA.** Aplicar un patch, correr tests y volver a analizar es 100% mecánico; meter
+  un modelo ahí solo añadiría latencia y una fuente más de fallo sin necesidad.
 - **La IA nunca decide sola.** El digester solo clasifica el tipo de proyecto; la decisión de riesgo
   sigue siendo 100% de `core/analyze.mjs`. Si el proveedor falla, se usa la heurística sin preguntar:
   el mismo principio de "fail open" del hook de pre-commit.

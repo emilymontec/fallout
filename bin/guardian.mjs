@@ -16,6 +16,8 @@ import { makeReader } from "../src/core/analyze.mjs";
 import { listFiles } from "../src/core/git.mjs";
 import { digestContext, renderContextMarkdown } from "../src/agents/context-digester.mjs";
 import { resolveProvider, PROVIDERS } from "../src/agents/providers/resolve.mjs";
+import { proposeTests } from "../src/agents/test-oracle.mjs";
+import { verifyFix, VerifyError } from "../src/agents/fix-verifier.mjs";
 import { upsertComment, prNumberFromEvent, GitHubError } from "../src/ci/pr-comment.mjs";
 import { isGitRepo, repoRoot } from "../src/core/git.mjs";
 import { stamp } from "../src/utils/util.mjs";
@@ -103,7 +105,7 @@ function withConfigOptions(cmd) {
 // Flags for the optional Context Digester step (Phase 6): --with-ai, --ai-provider, --ai-model, --ai-base-url.
 function withAiOptions(cmd) {
   return cmd
-    .option("--with-ai", "also run the Context Digester (classifies the project type; opt-in, may call a network API)")
+    .option("--with-ai", "use an AI provider for this command's optional AI step (opt-in, may call a network API)")
     .addOption(new Option("--ai-provider <name>", "AI provider: claude (needs $ANTHROPIC_API_KEY), ollama (local, no key), or none").choices(PROVIDERS))
     .option("--ai-model <name>", "model name for the chosen provider")
     .option("--ai-base-url <url>", "override the provider's API URL");
@@ -265,6 +267,82 @@ withAiOptions(contextCmd)
       console.log(opts.output === "json" ? JSON.stringify(ctx, null, 2) : md);
       if (!opts.output || opts.output === "text") console.error(`\n[fallout] wrote ${path.join(dir, "context.md")} and context.json`);
     } catch (e) { fail(e); }
+  });
+
+withAiOptions(program
+  .command("generate-tests")
+  .description("Propose tests for exactly what this change left uncovered (Test Oracle). Without --with-ai, writes a ready prompt per file; with it, writes real test code from the detected framework and style."))
+  .option("--repo <dir>", "path to the project", ".")
+  .option("--base <branch>", "compare HEAD against this branch")
+  .option("--working", "analyze uncommitted changes only")
+  .option("--last <n>", "compare against HEAD~N")
+  .option("--limit <n>", "how many uncovered files to process (AI calls cost time/money)", (v) => parseInt(v, 10), 5)
+  .option("--apply", "write the generated test files at their real location (never overwrites an existing file)")
+  .action(async (opts) => {
+    try {
+      const root = repoRoot(path.resolve(opts.repo));
+      const toOpts = { base: opts.base, working: opts.working, last: opts.last ? parseInt(opts.last, 10) : undefined };
+      const r = analyze(root, { ...toOpts, writeExclude: false });
+      if (r.skipped) throw new Error(`nothing to review: ${r.reasons[0]}`);
+      const targets = r.coverage.uncoveredChanged;
+      if (!targets.length) { console.log("Every changed module is already reached by a test — nothing to propose."); return; }
+      let provider = null;
+      if (opts.withAi) {
+        try { provider = resolveProvider({ cli: { provider: opts.aiProvider, model: opts.aiModel, baseUrl: opts.aiBaseUrl } }); }
+        catch (e) { console.error(`[fallout] ${e.message}; writing prompts instead of generated code.`); }
+      }
+      const digest = await proposeTests({ files: listFiles(root), read: makeReader(root), targets, provider, limit: opts.limit });
+      const dir = path.join(root, ".guardian", "suggested-tests");
+      mkdirSync(dir, { recursive: true });
+      console.log(`Framework detected: ${digest.framework.framework} (${digest.framework.signal})${digest.example ? `\nStyle reference: ${digest.example}` : ""}\n`);
+      for (const res of digest.results) {
+        if (res.code) {
+          const applyTarget = path.join(root, res.testPath);
+          if (opts.apply && !existsSync(applyTarget)) {
+            mkdirSync(path.dirname(applyTarget), { recursive: true });
+            writeFileSync(applyTarget, res.code);
+            console.log(`✓ wrote ${res.testPath} (for ${res.sourceFile})`);
+          } else {
+            const suggested = path.join(dir, res.testPath.split("/").join("__"));
+            writeFileSync(suggested, res.code);
+            console.log(`${opts.apply ? `✗ ${res.testPath} already exists, left untouched — see` : "→ suggested:"} ${path.relative(root, suggested)} (for ${res.sourceFile})`);
+          }
+        } else {
+          const promptFile = path.join(dir, `${res.testPath.split("/").join("__")}.prompt.md`);
+          writeFileSync(promptFile, res.prompt);
+          console.log(`→ prompt only (${res.note}): ${path.relative(root, promptFile)} (for ${res.sourceFile})`);
+        }
+      }
+      if (digest.skipped.length) console.log(`\n(skipped, over --limit ${opts.limit}: ${digest.skipped.join(", ")})`);
+    } catch (e) { fail(e); }
+  });
+
+program
+  .command("verify-fix")
+  .description("Apply a proposed patch in an isolated git worktree, run the project's tests, and re-run fallout to confirm the fix does not leave a new BLOCK behind. Never touches your current checkout.")
+  .requiredOption("--patch <file>", "unified diff to verify (git diff / git format-patch style)")
+  .option("--repo <dir>", "path to the project", ".")
+  .option("--base <ref>", "what to re-analyze the patched worktree against (default: the commit the patch was built on)")
+  .option("--skip-tests", "do not run the project's own test suite, only the static analysis")
+  .option("--timeout <seconds>", "test run timeout", (v) => parseInt(v, 10), 180)
+  .option("--keep", "keep the temporary worktree on disk for inspection instead of removing it")
+  .addOption(new Option("--output <format>", "text (default) or json").choices(["text", "json"]))
+  .action(async (opts) => {
+    try {
+      const r = await verifyFix({ repoInput: path.resolve(opts.repo), patchFile: path.resolve(opts.patch), base: opts.base, runTests: !opts.skipTests, testTimeout: opts.timeout, keep: opts.keep });
+      if (opts.output === "json") console.log(JSON.stringify(r, null, 2));
+      else {
+        console.log(`${r.ok ? "✓ VERIFIED" : "✗ NOT VERIFIED"} — ${path.basename(r.patch)} against ${r.base}`);
+        console.log(r.tests.ran ? `Tests (${r.tests.command}): ${r.tests.passed ? "PASS" : r.tests.timedOut ? "TIMEOUT" : "FAIL"}` : `Tests: not run (${r.tests.note})`);
+        console.log(`Re-analysis: ${r.analysis.skipped ? "nothing to analyze" : `${r.analysis.verdict} (${r.analysis.risk})`}`);
+        if (!r.analysis.skipped) for (const x of r.analysis.reasons) console.log(`  - ${x}`);
+        if (r.worktree) console.log(`\nWorktree kept at: ${r.worktree}\n  Remove it with: git -C ${path.resolve(opts.repo)} worktree remove ${r.worktree} --force`);
+      }
+      if (!r.ok) process.exitCode = 1;
+    } catch (e) {
+      if (e instanceof VerifyError) { console.error(`[fallout] ${e.message}`); process.exitCode = 1; }
+      else fail(e);
+    }
   });
 
 program.parseAsync(process.argv);

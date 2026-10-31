@@ -54,6 +54,8 @@ fallout install-modes [--project DIR]
 fallout install-hook [--repo DIR] [--force | --uninstall]
 fallout pr-comment [--file informe.md] [--pr N] [--repo dueño/repo]
 fallout context [--repo DIR] [--with-ai] [--ai-provider claude|ollama|none] [--output text|json]
+fallout generate-tests [--repo DIR] [--with-ai] [--apply] [--limit N]
+fallout verify-fix --patch fix.patch [--repo DIR] [--base REF] [--skip-tests] [--keep]
 ```
 `analyze`, `scan` y `prompt` aceptan además los flags de configuración (`--config`, `--no-config`,
 `--ignore-patterns`, `--languages`, `--blocking-risk`). Ayuda de cualquier comando: `fallout <comando> --help`.
@@ -70,7 +72,12 @@ fallout analyze --project-type library  # o decláralo tú mismo
 El proveedor es intercambiable (`--ai-provider claude|ollama|none`, o `ai.provider` en la config) y el
 motor de análisis nunca lo importa directamente. Si falla, avisa y sigue con la heurística. Más allá del
 primer nivel, `--cascade-depth` controla cuántos saltos de consumidores indirectos se rastrean y se
-ponderan en el riesgo (Fase 7). Detalles: [`docs/agents.md`](docs/agents.md).
+ponderan en el riesgo (Fase 7).
+
+`fallout generate-tests` propone tests para lo que quedó sin cobertura (sin IA: un prompt listo para
+pegar; con `--with-ai`: código real, en el framework que ya usa el proyecto). `fallout verify-fix` aplica
+un patch en un `git worktree` temporal —tu checkout nunca se toca—, corre los tests y vuelve a analizar
+para confirmar que no deja un BLOCK nuevo (Fases 8 y 9). Detalles: [`docs/agents.md`](docs/agents.md).
 
 ## Automatización
 ```bash
@@ -132,7 +139,7 @@ bin/            el comando de línea de comandos (fallout / guardian)
 src/core/       el motor de análisis (git, lenguajes, config, reporte, hook, modos de Bob)
 src/ci/         cliente de la API de GitHub para el comentario del PR
 action.yml      GitHub Action reutilizable
-src/agents/     Context Digester + proveedores de IA intercambiables (Fase 6)
+src/agents/     Context Digester, Test Oracle, Fix Verifier + proveedores de IA intercambiables
 src/utils/      utilidades compartidas
 src/agents/     agentes de IA (en construcción, ver docs/ROADMAP.md)
 src/output/     formatos de salida: text, JSON, HTML, GitHub Markdown (OutputFactory)

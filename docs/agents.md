@@ -80,3 +80,45 @@ fallout analyze --cascade-depth 5     # rastrear más niveles (1-8)
 ```json
 { "cascadeDepth": 4 }
 ```
+
+
+## Fase 8 — Test Oracle: tests específicos al cambio
+
+Para cada archivo cambiado sin cobertura (`coverage.uncoveredChanged`), propone un test — nunca una
+plantilla genérica: usa el código real que cambió y los símbolos concretos que te faltan cubrir.
+
+```bash
+fallout generate-tests --repo .                 # escribe un prompt listo para pegar, por archivo
+fallout generate-tests --with-ai                 # + código de test real generado por el proveedor
+fallout generate-tests --with-ai --apply         # + lo escribe en su ubicación real (nunca pisa un test existente)
+fallout generate-tests --limit 3                 # cuántos archivos procesar (por defecto 5)
+```
+
+1. **Framework, detectado solo mirando el proyecto** (`src/agents/test-oracle.mjs`, sin red): si ya hay
+   tests, mira cómo están escritos (`import ... from 'node:test'`, `describe/it` + `jest`, `unittest.TestCase`...);
+   si no hay ninguno, mira las dependencias (`jest`, `vitest`, `mocha`) o usa `node:test`/`pytest` por defecto.
+2. **Ubicación del archivo nuevo**, inferida de cómo ya nombra sus tests el proyecto (`tests/`, junto al
+   código, `test_*.py`...), nunca una convención fija.
+3. **Estilo**: si hay un test existente para ese lenguaje, se lo muestra al modelo como referencia.
+4. **Generación (opcional, `--with-ai`)**: sin proveedor, o si la IA falla, igual obtienes el prompt
+   armado para pegarlo en cualquier asistente — nunca te quedas sin nada.
+
+Por defecto escribe en `.guardian/suggested-tests/` (nunca pisa nada tuyo). `--apply` lo escribe en la
+ruta real **solo si ese archivo de test no existe todavía**.
+
+## Fase 9 — Fix Verifier: verificar un parche sin arriesgar tu checkout
+
+Determinístico, sin IA: aplica un patch en un **`git worktree` temporal** (tu rama y tu working tree
+actuales nunca se tocan), corre los tests del proyecto y vuelve a correr `fallout analyze` sobre el
+resultado para confirmar que el parche no deja un BLOCK nuevo.
+
+```bash
+fallout verify-fix --patch fix.patch                      # aplica, corre tests, re-analiza, limpia
+fallout verify-fix --patch fix.patch --skip-tests          # solo análisis estático
+fallout verify-fix --patch fix.patch --keep                # deja el worktree para inspeccionarlo
+fallout verify-fix --patch fix.patch --base origin/main --output json
+```
+
+`ok: true` solo cuando los tests pasan (o no corrieron) **y** el veredicto no es BLOCK. Sale con código 1
+si no se verifica — útil para encadenarlo en CI antes de aplicar un fix propuesto por un agente. El patch
+puede venir de `git diff`, `git format-patch`, o de cualquier agente (incluido el propio Test Oracle).

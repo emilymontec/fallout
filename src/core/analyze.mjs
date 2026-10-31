@@ -5,7 +5,7 @@ import { readFileSync, statSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { repoRoot, resolveTarget, collectChanges, listFiles, ensureLocalExclude } from "./git.mjs";
 import * as L from "./lang.mjs";
-import { P, esc, uniq } from "../utils/util.mjs";
+import { P, esc, uniq, cleanSpawnEnv } from "../utils/util.mjs";
 import { resolveConfig, makeMatcher, blockThreshold } from "./config.mjs";
 
 const CODE = /\.(m|c)?[jt]sx?$|\.py$|\.vue$|\.svelte$|\.html?$/i;
@@ -96,7 +96,7 @@ function findUsages(name, fileList, exclude, read, cap = 12) {
   return out;
 }
 
-function detectTestCommand(files, read) {
+export function detectTestCommand(files, read) {
   if (files.includes("package.json")) {
     try {
       const t = JSON.parse(read("package.json")).scripts?.test;
@@ -310,7 +310,7 @@ export function analyze(repoInput, opts = {}) {
     const command = detectTestCommand(files, read);
     if (!command) tests = { ran: false, note: "no test command detected" };
     else {
-      const r = spawnSync(command, { cwd: repo, shell: true, encoding: "utf8", timeout: (opts.testTimeout ?? 180) * 1000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, CI: "1" } });
+      const r = spawnSync(command, { cwd: repo, shell: true, encoding: "utf8", timeout: (opts.testTimeout ?? 180) * 1000, maxBuffer: 64 * 1024 * 1024, env: { ...cleanSpawnEnv(), CI: "1" } });
       const lines = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.split("\n").map((l) => l.trimEnd()).filter(Boolean);
       const bad = lines.filter((l) => /(^|\s)(not ok|✖|FAIL|FAILED|ERROR|Error:|AssertionError|Traceback)/.test(l)).slice(0, 15);
       const tail = bad.length ? bad : lines.slice(-12);
