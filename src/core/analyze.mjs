@@ -223,7 +223,7 @@ export function analyze(repoInput, opts = {}) {
   for (const c of changes) {
     if (!/\.(py|prisma)$/.test(c.file) || !c.baseSrc) continue;
     const bf = L.schemaFields(c.file, c.baseSrc), hf = c.headSrc ? L.schemaFields(c.file, c.headSrc) : new Set();
-    for (const field of [...bf].filter((x) => !hf.has(x) && x.length >= 4 && !STOP.has(x))) {
+    for (const field of [...bf].filter((x) => !hf.has(x) && x.length >= 3 && !STOP.has(x))) {
       const cons = new Set([...reverseClosure(c.file, importersOf, 3)]);
       const codeHits = findUsages(field, [...cons].filter((f) => CODE.test(f)), new Set([c.file]), read, 8);
       const docHits = findUsages(field, textFiles.filter((f) => !CODE.test(f)), new Set([c.file]), read, 6);
