@@ -19,11 +19,10 @@ Cada agente de esta carpeta recibe un `provider` ({`name`, `async complete({syst
 o `null`. Hoy hay dos implementaciones (`claude.mjs`, Anthropic API; `ollama.mjs`, local sin costo) más
 `none`, y agregar otra es implementar esa misma interfaz — ver `providers/resolve.mjs`.
 
-## El paso final (entregarle la revisión a un agente) tampoco está atado a uno solo
+## El paso final (entregarle la revisión a un agente) no está atado a ninguno en particular
 Esto es un concepto distinto del de arriba: una vez que `analyze()` tiene un veredicto, alguien tiene que
 *terminar* la revisión (leer arquitectura, repartir el trabajo, escribir lo que falta, proponer una
 corrección) — eso lo hace un agente de IA interactivo, no una llamada de API. `src/core/modes.mjs` (no
-está en esta carpeta porque no usa el patrón `provider`/`complete()` de arriba) genera esa entrega de dos
-formas: el formato propio de IBM Bob (`.bob/custom_modes.yaml`, con quien nació este proyecto en su
-hackathon) y un `AGENTS.md` en markdown plano que cualquier agente puede leer — ninguno es obligatorio
-para que el otro funcione. Detalle completo: [`docs/agents.md`](../../docs/agents.md).
+está en esta carpeta porque no usa el patrón `provider`/`complete()` de arriba) genera esa entrega como un
+`AGENTS.md` en markdown plano, sin ningún esquema propietario, que cualquier agente puede leer. Detalle
+completo: [`docs/agents.md`](../../docs/agents.md).

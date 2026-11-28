@@ -47,7 +47,7 @@ test("JSON output validates against the published schema, with file:line evidenc
     assert.strictEqual(sig.severity, "HIGH");
     assert.ok(sig.evidence.length && sig.evidence.every((e) => typeof e.file === "string" && Number.isInteger(e.line)));
     assert.strictEqual(sig.file, "src/checkout.js");
-    assert.ok(out.breaking && out.coverage && out.docsToRead, "raw sections the Bob modes read are still there");
+    assert.ok(out.breaking && out.coverage && out.docsToRead, "raw sections AGENTS.md's roles read are still there");
   } finally { cleanup(repo); }
 });
 

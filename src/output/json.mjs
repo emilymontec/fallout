@@ -1,4 +1,4 @@
-// Machine-readable output. Backward compatible with the raw analysis result that the Bob modes read
+// Machine-readable output. Backward compatible with the raw analysis result that AGENTS.md's roles read
 // (breaking, stale, spec, env, coverage, docsToRead...), plus a stable envelope: schemaVersion,
 // tool, summary and a flat `findings` list. The contract is in schema.mjs.
 import { toFindings, severityCounts } from "./findings.mjs";

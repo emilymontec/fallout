@@ -1,6 +1,6 @@
 # fallout
 
-Guardián de blast-radius y arquitectura para pull requests. Hace el análisis determinístico por su cuenta y se lo entrega a **cualquier agente de IA que uses** (Claude Code, Cursor, Copilot, Aider, Codex CLI...) — incluido **IBM Bob**, con quien nació en su hackathon, pero no es exclusivo de él. Es un proyecto de uso privado: no se despliega ni se publica en ningún servicio externo.
+Guardián de blast-radius y arquitectura para pull requests. Hace el análisis determinístico por su cuenta y se lo entrega a **cualquier agente de IA que uses** (Claude Code, Cursor, Copilot, Aider, Codex CLI...). Es agnóstico de agente: no está atado a ninguno en particular. Es un proyecto de uso privado: no se despliega ni se publica en ningún servicio externo.
 
 Una revisión de código normal solo mira el diff. El daño de un cambio casi siempre vive fuera de él: otros módulos que importan lo que cambió, documentación y especificaciones OpenAPI que siguen describiendo el comportamiento anterior, configuración, y decisiones de arquitectura que el cambio contradice sin que nadie lo note. `fallout` encuentra esos candidatos con evidencia concreta (archivo y línea), en cualquier proyecto local con git, sin necesidad de configurarlo antes. A partir de ahí, tu agente de IA hace lo que un script no puede: lee la documentación de arquitectura, reparte el trabajo en tres roles especializados (en paralelo, si tu agente lo soporta), escribe las pruebas que faltan y propone la corrección.
 
@@ -9,10 +9,10 @@ fallout scan <carpeta>     ->  tabla de riesgo para cada proyecto de la carpeta
 fallout prompt             ->  análisis + mensaje listo para pegar en tu agente de IA
 tu agente de IA             ->  3 roles (en paralelo si se puede) -> veredicto + rama con la corrección
 ```
-`fallout prompt` genera un mensaje agnóstico de agente por defecto. `fallout prompt --agent bob` da la
-redacción exacta y la convención de ramas de IBM Bob; `fallout install-modes` instala los modos nativos de
-Bob (`--target bob`, por defecto) o una sección en `AGENTS.md` que cualquier agente puede leer
-(`--target agents-md`) — ver [`agents.md`](docs/agents.md#entrega-a-un-agente-de-ia-prompt-e-install-modes).
+`fallout prompt` genera un mensaje agnóstico de agente, listo para pegar en el que uses. `fallout
+install-modes` instala una sección en `AGENTS.md` que cualquier agente que lea ese archivo recoge
+automáticamente (Claude Code, Cursor, Copilot, Aider, Codex CLI...) — ver
+[`agents.md`](docs/agents.md#entrega-a-un-agente-de-ia-prompt-e-install-modes).
 
 ## Qué detecta (JavaScript/TypeScript y Python, cualquier estructura de carpetas)
 - Exportaciones eliminadas y funciones cuya firma cambió, si algún otro archivo todavía las usa (incluso a través de reexportaciones tipo barrel o `__init__`).
@@ -38,7 +38,7 @@ Para actualizar más adelante: `git pull` dentro de la carpeta `fallout` (el lin
 
 ## Primeros pasos
 ```bash
-fallout install-modes                  # una vez: deja los modos de Bob listos (o --target agents-md para cualquier otro agente)
+fallout install-modes                  # una vez: deja AGENTS.md listo para cualquier agente de IA
 fallout scan "/ruta/a/tus/proyectos"
 fallout prompt --repo "/ruta/a/tu-proyecto" --copy
 ```
@@ -151,7 +151,7 @@ npm run test:watch
 Guía para contribuir: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Cómo está pensado
-El programa nunca escribe dentro de los proyectos que analiza salvo por una carpeta oculta, `.guardian/`, que se ignora automáticamente para git; `scan` ni siquiera toca eso, guarda todo en la carpeta `reports/` de este mismo repositorio. Los cuatro roles (para cualquier agente, no solo Bob) siguen el mismo principio de mínimo privilegio que el resto del diseño: el analista solo lee y ejecuta comandos, el guardián de documentación edita únicamente docs y especificaciones, el sintetizador de pruebas edita únicamente archivos de test, y el código de producción nunca se modifica directamente — solo se propone como un parche que una persona decide aplicar o no (verificable antes con `fallout verify-fix`, Fase 9). Las correcciones tampoco tocan la rama original: siempre quedan en una rama nueva, `fallout/fix/<rama>` (`bob/guardian-fix/<rama>` con `--agent bob`).
+El programa nunca escribe dentro de los proyectos que analiza salvo por una carpeta oculta, `.guardian/`, que se ignora automáticamente para git; `scan` ni siquiera toca eso, guarda todo en la carpeta `reports/` de este mismo repositorio. Los cuatro roles (para cualquier agente de IA) siguen el mismo principio de mínimo privilegio que el resto del diseño: el analista solo lee y ejecuta comandos, el guardián de documentación edita únicamente docs y especificaciones, el sintetizador de pruebas edita únicamente archivos de test, y el código de producción nunca se modifica directamente — solo se propone como un parche que una persona decide aplicar o no (verificable antes con `fallout verify-fix`, Fase 9). Las correcciones tampoco tocan la rama original: siempre quedan en una rama nueva, `fallout/fix/<rama>`.
 
 ## Estructura
 ```
@@ -168,9 +168,8 @@ examples/       proyectos de ejemplo para practicar o grabar demos
 docs/           guía de uso y roadmap
 estilos/        hoja de estilos de la página informativa (estilos/estilos.css)
 index.html      página informativa del proyecto
-.bob/           modos de Bob ya instalados para este mismo proyecto (si corriste install-modes --target bob)
-AGENTS.md       instrucciones para cualquier agente de IA (si corriste install-modes --target agents-md)
+AGENTS.md       instrucciones para cualquier agente de IA (si corriste install-modes)
 ```
 
 ## Límites honestos
-Es análisis estático basado en heurísticas: encuentra candidatos con evidencia (archivo y línea), no demuestra que algo vaya a romperse. No resuelve alias de rutas en monorepos complejos, imports que se construyen en tiempo de ejecución, ni dependencias entre repositorios distintos. Para eso está tu agente de IA (Bob o cualquier otro): lee lo que el script no puede ver y razona sobre ello.
+Es análisis estático basado en heurísticas: encuentra candidatos con evidencia (archivo y línea), no demuestra que algo vaya a romperse. No resuelve alias de rutas en monorepos complejos, imports que se construyen en tiempo de ejecución, ni dependencias entre repositorios distintos. Para eso está tu agente de IA: lee lo que el script no puede ver y razona sobre ello.

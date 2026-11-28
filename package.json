@@ -1,7 +1,7 @@
 {
   "name": "fallout",
   "version": "0.11.0",
-  "description": "Guardi\u00e1n de blast-radius y arquitectura para revisar cambios de c\u00f3digo antes de fusionarlos \u2014 funciona con cualquier agente de IA, IBM Bob incluido",
+  "description": "Guardián de blast-radius y arquitectura para revisar cambios de código antes de fusionarlos — funciona con cualquier agente de IA",
   "type": "module",
   "private": true,
   "license": "UNLICENSED",
@@ -17,7 +17,6 @@
     "static-analysis",
     "blast-radius",
     "pull-request",
-    "ibm-bob",
     "pre-commit"
   ],
   "main": "./src/index.mjs",

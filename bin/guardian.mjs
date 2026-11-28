@@ -10,7 +10,7 @@ import { analyze } from "../src/core/analyze.mjs";
 import { renderMarkdown, summaryLine, writeReports } from "../src/core/report.mjs";
 import { resolveConfig, ConfigError } from "../src/core/config.mjs";
 import { OutputFactory } from "../src/output/index.mjs";
-import { installModes, installAgentsMd, buildPrompt } from "../src/core/modes.mjs";
+import { installAgentsMd, buildPrompt } from "../src/core/modes.mjs";
 import { installHook, uninstallHook } from "../src/core/hook.mjs";
 import { makeReader } from "../src/core/analyze.mjs";
 import { listFiles } from "../src/core/git.mjs";
@@ -117,7 +117,7 @@ function withAiOptions(cmd) {
 const program = new Command();
 program
   .name("fallout")
-  .description("blast-radius & architecture guardian for pull requests — hands off to any AI coding agent (IBM Bob included: see `prompt --agent bob` / `install-modes --target bob`)")
+  .description("blast-radius & architecture guardian for pull requests — hands off to any AI coding agent")
   .version(version, "-v, --version");
 
 const analyzeCmd = withConfigOptions(program
@@ -180,44 +180,35 @@ withAiOptions(scanCmd)
 
 const promptCmd = withConfigOptions(program
   .command("prompt")
-  .description("Analyze + generate a ready-to-paste hand-off prompt for an AI coding agent (any agent by default; --agent bob for IBM Bob's exact wording and branch convention).")
+  .description("Analyze + generate a ready-to-paste hand-off prompt for an AI coding agent (agent-neutral wording, works with any of them).")
   .option("--repo <dir>", "path to the project", ".")
   .option("--base <branch>", "compare HEAD against this branch")
   .option("--working", "analyze uncommitted changes only")
   .option("--last <n>", "compare against HEAD~N")
   .option("--run-tests", "also run the project's own test suite")
-  .option("--copy", "copy the prompt to the clipboard")
-  .addOption(new Option("--agent <agent>", "tailor the prompt's wording and suggested branch name").choices(["generic", "bob"]).default("generic")));
+  .option("--copy", "copy the prompt to the clipboard"));
 withAiOptions(promptCmd)
   .action(async (opts) => {
     try {
       const { r, root } = await runOne(opts.repo, opts);
       if (r.skipped) throw new Error(`nothing to review: ${r.reasons[0]}`);
-      const prompt = buildPrompt(r, CLI, { agent: opts.agent });
-      const promptFile = path.join(root, ".guardian", opts.agent === "bob" ? "bob-prompt.md" : "prompt.md");
+      const prompt = buildPrompt(r, CLI);
+      const promptFile = path.join(root, ".guardian", "prompt.md");
       writeFileSync(promptFile, prompt);
       console.log(prompt);
       console.error(`\n[fallout] saved ${promptFile}${opts.copy ? (copyToClipboard(prompt) ? " · copied to clipboard" : " · could not copy automatically") : ""}`);
-      console.error(opts.agent === "bob" ? `[fallout] now open ${root} in IBM Bob, choose mode "PR Guardian" and paste the prompt.` : `[fallout] paste the prompt into your AI coding agent (Claude Code, Cursor, Copilot, Aider, ...). Use --agent bob for IBM Bob's custom modes instead.`);
+      console.error(`[fallout] paste the prompt into your AI coding agent (Claude Code, Cursor, Copilot, Aider, Codex CLI, ...).`);
     } catch (e) { fail(e); }
   });
 
 program
   .command("install-modes")
-  .description("Install instructions for an AI coding agent to use alongside fallout: IBM Bob's custom modes (default), or a generic AGENTS.md section any agent can read (--target agents-md).")
-  .option("--project <dir>", "install into this project only, instead of globally (required, and the only option, for --target agents-md)")
-  .addOption(new Option("--target <target>", "which agent config to install").choices(["bob", "agents-md"]).default("bob"))
+  .description("Install a generic AGENTS.md section describing fallout's hand-off, so any AI coding agent that reads AGENTS.md picks it up automatically.")
+  .option("--project <dir>", "project to install into (AGENTS.md is always project-local)", ".")
   .action((opts) => {
     try {
-      if (opts.target === "agents-md") {
-        if (!opts.project) throw new Error("--target agents-md needs --project <dir> (AGENTS.md is always project-local, there is no global equivalent)");
-        // No git requirement here, same as the Bob target: AGENTS.md is just a file in a folder.
-        const res = installAgentsMd({ cli: CLI, project: path.resolve(opts.project) });
-        console.log(`${res.updated ? "Updated" : "Added"} the fallout section of ${res.file}${res.backup ? `\nBackup of your previous file: ${res.backup}` : ""}\nAny agent that reads AGENTS.md (Claude Code, Cursor, Copilot, Aider, Codex CLI, ...) will pick it up automatically.`);
-        return;
-      }
-      const res = installModes({ cli: CLI, project: opts.project ? path.resolve(opts.project) : null });
-      console.log(`Installed ${res.slugs.length} Bob modes in ${res.file}${res.replaced.length ? ` (updated: ${res.replaced.join(", ")})` : ""}${res.backup ? `\nBackup of your previous file: ${res.backup}` : ""}\nRestart the Bob window if the modes do not appear.`);
+      const res = installAgentsMd({ cli: CLI, project: path.resolve(opts.project) });
+      console.log(`${res.updated ? "Updated" : "Added"} the fallout section of ${res.file}${res.backup ? `\nBackup of your previous file: ${res.backup}` : ""}\nAny agent that reads AGENTS.md (Claude Code, Cursor, Copilot, Aider, Codex CLI, ...) will pick it up automatically.`);
     } catch (e) { fail(e); }
   });
 

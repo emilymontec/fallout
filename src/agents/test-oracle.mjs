@@ -2,7 +2,7 @@
 // template. Framework and style are detected from the project itself (no config needed); an AI
 // provider is optional and only step that writes actual test code (it is the one part of this that
 // genuinely needs judgment). Without a provider, `buildTestPrompt` still produces a ready prompt the
-// person can paste into any assistant, the same pattern as modes.mjs's `buildPrompt` for Bob.
+// person can paste into any assistant, the same pattern as modes.mjs's `buildPrompt`.
 import path from "node:path";
 import { tryJson } from "../utils/util.mjs";
 import { isTestFile, langOf } from "../core/lang.mjs";
